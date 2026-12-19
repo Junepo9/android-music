@@ -5,7 +5,7 @@
    - Prefetch: saves the next song before it starts.
 */
 
-const VERSION = 'sonora-shell-v7';
+const VERSION = 'sonora-shell-v8';
 const AUDIO_CACHE = 'sonora-audio-v1';
 const KEY_PREFIX = '/__sonora_audio__/';
 const SHELL_ASSETS = [
