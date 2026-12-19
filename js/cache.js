@@ -2,7 +2,7 @@
    The service worker keeps full audio copies in the Cache API and serves them again
    without a network request. This module keeps the list, sizes and the auto-save setting.
 */
-import { streamUrl } from './api.js';
+import { streamUrl } from './api.js?v=2';
 
 const CACHE_NAME = 'sonora-audio-v1';
 const INDEX_KEY = 'sonora:offline:v1';
