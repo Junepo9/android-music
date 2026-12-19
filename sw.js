@@ -1,25 +1,24 @@
 /* Sonora — service worker.
    - App shell: cached for offline use.
-   - Audio: plays once from the network, keeps a full copy in the Cache API, and serves
-     it again from that copy (with Range support, so seeking still works).
-   - Prefetch: saves the next song before it starts.
+   - Audio: network only. Songs are not saved by the website. Offline songs are
+     an APK-only feature that uses the phone storage.
 */
 
-const VERSION = 'sonora-shell-v14';
+const VERSION = 'sonora-shell-v16';
 const AUDIO_CACHE = 'sonora-audio-v1';
 const KEY_PREFIX = '/__sonora_audio__/';
 const SHELL_ASSETS = [
   './index.html',
   './styles.css',
-  './js/app.js?v=8',
-  './js/api.js?v=8',
-  './js/player.js?v=8',
-  './js/dom.js?v=8',
-  './js/cache.js?v=8',
-  './js/account.js?v=8',
-  './js/youtube.js?v=8',
-  './js/ytplayer.js?v=8',
-  './js/lyrics.js?v=8',
+  './js/app.js?v=9',
+  './js/api.js?v=9',
+  './js/player.js?v=9',
+  './js/dom.js?v=9',
+  './js/cache.js?v=9',
+  './js/account.js?v=9',
+  './js/youtube.js?v=9',
+  './js/ytplayer.js?v=9',
+  './js/lyrics.js?v=9',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -181,7 +180,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
-        keys.filter((k) => k !== VERSION && k !== AUDIO_CACHE).map((k) => caches.delete(k))
+        keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))
       ))
       .then(() => self.clients.claim())
   );
@@ -190,31 +189,13 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('message', (event) => {
   const msg = event.data || {};
   if (!msg || typeof msg !== 'object') return;
-  if (msg.type === 'config') {
-    cacheAudio = msg.cacheAudio !== false;
-    return;
-  }
-  if (msg.type === 'prefetch' && typeof msg.url === 'string') {
-    prefetchAudio(event, msg.url);
-    return;
-  }
-  if (msg.type === 'delete-audio' && typeof msg.url === 'string') {
-    const task = caches.open(AUDIO_CACHE).then((cache) => cache.delete(keyFor(msg.url))).catch(() => {});
-    trackWork(event, task);
-  }
+  /* Audio saving is off on the website. Old messages are ignored. */
 });
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = req.url;
-
-  if (isCacheableAudio(url)) {
-    event.respondWith(
-      serveAudio(event, req, url).catch(() => fetch(req))
-    );
-    return;
-  }
 
   let parsed;
   try { parsed = new URL(url); } catch { return; }

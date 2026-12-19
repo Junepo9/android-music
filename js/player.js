@@ -3,8 +3,9 @@
    - The official YouTube IFrame player for YouTube tracks.
    - Queue, shuffle/repeat, buffering info, and lock-screen controls (Media Session).
 */
-import { streamUrl, isCacheable } from './api.js?v=8';
-import { YouTubeEngine } from './ytplayer.js?v=8';
+import { streamUrl, isCacheable } from './api.js?v=9';
+import { offlineUrl } from './cache.js?v=9';
+import { YouTubeEngine } from './ytplayer.js?v=9';
 
 
 /** The URL to give to the audio element for a track. */
@@ -271,10 +272,16 @@ export class Player extends EventTarget {
     this._ytPlaying = false;
     this._stopYTTicker();
     if (this.yt) this.yt.stop();
-    // CORS mode lets the service worker read Range headers and cache the audio.
-    if (isCacheable(t)) this.audio.crossOrigin = 'anonymous';
-    else this.audio.removeAttribute('crossorigin');
-    this.audio.src = streamUrl(t);
+    // In the APK, saved songs play from the phone storage. On the web, use the stream URL.
+    const local = offlineUrl(t);
+    if (local) {
+      this.audio.removeAttribute('crossorigin');
+      this.audio.src = local;
+    } else {
+      if (isCacheable(t)) this.audio.crossOrigin = 'anonymous';
+      else this.audio.removeAttribute('crossorigin');
+      this.audio.src = streamUrl(t);
+    }
     this.emit('track', { track: t });
     this.emit('state', { playing: false, loading: true });
     this._emitBuffer();

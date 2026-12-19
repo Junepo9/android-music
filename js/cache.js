@@ -1,28 +1,19 @@
-/* Sonora — offline audio cache (client side).
-   The service worker keeps full audio copies in the Cache API and serves them again
-   without a network request. This module keeps the list, sizes and the auto-save setting.
-*/
-import { streamUrl } from './api.js?v=8';
+/* Android's music — offline music.
+   Offline downloading only works inside the Android APK. The APK saves the
+   audio files to the phone's storage through the AndroidMusic bridge.
+   On the website this module is disabled: no songs are saved. */
+import { streamUrl } from './api.js?v=9';
 
-const CACHE_NAME = 'sonora-audio-v1';
-const INDEX_KEY = 'sonora:offline:v1';
 const AUTO_KEY = 'sonora:autosave:v1';
-const LIMIT_BYTES = 600 * 1024 * 1024; // keep at most 600 MB of saved audio
+const OFFLINE_PREFIX = '__offline__/';
 
-let index = loadIndex();
-const meta = new Map(); // url -> track, for downloads that are still running
+const bridge = (typeof window !== 'undefined' && window.AndroidMusic) ? window.AndroidMusic : null;
+export const isApk = !!(bridge && (typeof bridge.isApk !== 'function' || bridge.isApk() === true));
+
+let entries = []; // { key, track, size, savedAt }
+const meta = new Map(); // key -> slim track (while saving)
+const pending = new Map(); // key -> { loaded, total, pct }
 const listeners = new Set();
-
-function loadIndex() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(INDEX_KEY) || '{}');
-    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  } catch { return {}; }
-}
-
-function saveIndex() {
-  try { localStorage.setItem(INDEX_KEY, JSON.stringify(index)); } catch { /* full */ }
-}
 
 function notify() {
   for (const fn of listeners) {
@@ -40,13 +31,21 @@ function slim(t) {
   };
 }
 
-function post(msg) {
-  try {
-    const sw = navigator.serviceWorker;
-    if (!sw) return;
-    if (sw.controller) sw.controller.postMessage(msg);
-    else sw.ready.then((reg) => reg.active && reg.active.postMessage(msg)).catch(() => {});
-  } catch { /* no service worker */ }
+/* ---------- support ---------- */
+
+/** True when this device can save songs (APK only). */
+export function offlineSupported() {
+  return isApk;
+}
+
+export function offlineDir() {
+  if (!isApk || typeof bridge.getStorage !== 'function') return '';
+  try { return JSON.parse(bridge.getStorage() || '{}').dir || ''; } catch { return ''; }
+}
+
+export function storageInfo() {
+  if (!isApk || typeof bridge.getStorage !== 'function') return { free: 0, total: 0, dir: '' };
+  try { return JSON.parse(bridge.getStorage() || '{}'); } catch { return { free: 0, total: 0, dir: '' }; }
 }
 
 /* ---------- settings ---------- */
@@ -60,8 +59,8 @@ export function setAutoSave(on) {
   postConfig();
 }
 
-/** Auto-saving is off on data saver and slow networks. */
 export function canAutoSave() {
+  if (!isApk) return false;
   if (!autoSaveEnabled()) return false;
   const c = (typeof navigator !== 'undefined' && navigator.connection) || {};
   if (c.saveData) return false;
@@ -69,34 +68,68 @@ export function canAutoSave() {
   return true;
 }
 
-export function postConfig() {
-  post({ type: 'config', cacheAudio: canAutoSave() });
+export function postConfig() { /* no service worker audio in the APK */ }
+
+/* ---------- lookups ---------- */
+
+function keyFor(trackOrUrl) {
+  if (!trackOrUrl) return '';
+  if (typeof trackOrUrl === 'object') return trackOrUrl.key || '';
+  if (entries.some((e) => e.key === trackOrUrl)) return trackOrUrl;
+  const url = String(trackOrUrl);
+  for (const e of entries) {
+    try { if (streamUrl(e.track) === url) return e.key; } catch { /* ignore */ }
+  }
+  return '';
 }
 
-/* ---------- queries ---------- */
-
 export function isCached(trackOrUrl) {
-  const url = typeof trackOrUrl === 'string' ? trackOrUrl : streamUrl(trackOrUrl);
-  return !!(url && index[url] && index[url].cachedAt);
+  if (!isApk) return false;
+  const key = keyFor(trackOrUrl);
+  return !!key && entries.some((e) => e.key === key);
 }
 
 export function isPending(trackOrUrl) {
-  const url = typeof trackOrUrl === 'string' ? trackOrUrl : streamUrl(trackOrUrl);
-  return !!(url && index[url] && !index[url].cachedAt);
+  if (!isApk) return false;
+  const key = keyFor(trackOrUrl);
+  return !!key && pending.has(key);
 }
 
-/** Saved tracks, newest first. Each item is { url, track, size, cachedAt, lastPlayed }. */
+export function pendingInfo(trackOrUrl) {
+  if (!isApk) return null;
+  const key = keyFor(trackOrUrl);
+  return key ? pending.get(key) || null : null;
+}
+
+/** URL the audio element should use for a saved song (APK only). */
+export function offlineUrl(trackOrUrl) {
+  if (!isApk) return '';
+  const key = keyFor(trackOrUrl);
+  if (!key || !entries.some((e) => e.key === key)) return '';
+  const origin = (typeof location !== 'undefined' && location.origin) ? location.origin : 'https://junepo9.github.io';
+  return `${origin}/android-music/${OFFLINE_PREFIX}${encodeURIComponent(key)}`;
+}
+
+/** Saved tracks, newest first. Each item is { url, key, track, size, cachedAt, lastPlayed }. */
 export function offlineList() {
-  const out = [];
-  for (const [url, entry] of Object.entries(index)) {
-    if (entry && entry.track && entry.cachedAt) out.push({ url, ...entry });
-  }
-  out.sort((a, b) => (b.cachedAt || 0) - (a.cachedAt || 0));
-  return out;
+  return entries
+    .slice()
+    .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))
+    .map((e) => ({ url: e.key, key: e.key, track: e.track, size: e.size, cachedAt: e.savedAt, lastPlayed: e.savedAt }));
 }
 
 export function offlineBytes() {
-  return offlineList().reduce((sum, e) => sum + (Number(e.size) || 0), 0);
+  return entries.reduce((sum, e) => sum + (Number(e.size) || 0), 0);
+}
+
+/** Downloads that are still running: [{ key, track, loaded, total, pct }]. */
+export function pendingList() {
+  const out = [];
+  for (const [key, p] of pending.entries()) {
+    const track = meta.get(key);
+    if (track) out.push({ key, track, loaded: p.loaded || 0, total: p.total || 0, pct: Number.isFinite(p.pct) ? p.pct : -1 });
+  }
+  return out;
 }
 
 export function fmtBytes(n) {
@@ -108,161 +141,111 @@ export function fmtBytes(n) {
   return mb.toFixed(1) + ' MB';
 }
 
-/* ---------- actions ---------- */
+/* ---------- actions (APK only) ---------- */
 
-/** Remember the track that belongs to a stream URL. */
 export function registerTrack(track) {
-  if (!track || track.live) return '';
-  const url = streamUrl(track);
-  if (!url) return '';
-  meta.set(url, slim(track));
-  return url;
+  if (!isApk || !track || track.live) return '';
+  const key = track.key;
+  if (!key) return '';
+  if (entries.some((e) => e.key === key) || pending.has(key)) {
+    return streamUrl(track);
+  }
+  return streamUrl(track);
 }
 
-/** Ask the service worker to save a track now. Returns false if there is nothing to save. */
 export function prefetch(track, { force = false } = {}) {
-  if (!track || track.live) return false;
+  if (!isApk) return false;
+  if (!track || track.live || !track.key) return false;
   const url = streamUrl(track);
   if (!url) return false;
-  if (isCached(url)) return false;
+  if (isCached(track) || pending.has(track.key)) return false;
   if (!force && !canAutoSave()) return false;
   const s = slim(track);
-  meta.set(url, s);
-  if (!index[url]) {
-    index[url] = { track: s, size: 0, cachedAt: 0, lastPlayed: 0 };
-    saveIndex();
+  meta.set(track.key, s);
+  pending.set(track.key, { loaded: 0, total: 0, pct: -1 });
+  try {
+    bridge.saveTrack(track.key, url, JSON.stringify(s));
+  } catch {
+    pending.delete(track.key);
+    return false;
   }
-  post({ type: 'prefetch', url });
   notify();
   return true;
 }
 
-/** Mark a track as played (for the cache clean-up order). */
-export function touch(track) {
-  const url = streamUrl(track);
-  if (!url || !index[url]) return;
-  index[url].lastPlayed = Date.now();
-  saveIndex();
-}
+export function touch(track) { /* order is by save time in the APK */ }
 
-function removeEntry(url, emit) {
-  if (!url) return;
-  delete index[url];
-  meta.delete(url);
-  saveIndex();
-  post({ type: 'delete-audio', url });
-  if (emit) notify();
-}
-
-export function remove(url) {
-  removeEntry(url, true);
+export function remove(trackOrUrl) {
+  if (!isApk) return;
+  const key = keyFor(trackOrUrl);
+  if (!key) return;
+  pending.delete(key);
+  meta.delete(key);
+  try { bridge.deleteSaved(key); } catch { /* ignore */ }
+  entries = entries.filter((e) => e.key !== key);
+  notify();
 }
 
 export function clearAll() {
-  const urls = Object.keys(index);
-  index = {};
+  if (!isApk) return;
+  pending.clear();
   meta.clear();
-  saveIndex();
-  for (const url of urls) post({ type: 'delete-audio', url });
+  entries = [];
+  try { bridge.clearSaved(); } catch { /* ignore */ }
   notify();
 }
 
-/* ---------- service worker messages ---------- */
+/* ---------- bridge events ---------- */
 
-function handleCached(url, size) {
-  if (!url) return;
-  const entry = index[url];
-  const track = (entry && entry.track) || meta.get(url);
-  if (!track) {
-    removeEntry(url, false);
+function refresh() {
+  if (!isApk || typeof bridge.listSaved !== 'function') return;
+  try {
+    const raw = JSON.parse(bridge.listSaved() || '[]');
+    const out = [];
+    for (const o of raw) {
+      if (!o || !o.key) continue;
+      out.push({ key: o.key, track: o.track || {}, size: Number(o.size) || 0, savedAt: Number(o.savedAt) || 0 });
+    }
+    entries = out;
+  } catch { /* keep old list */ }
+}
+
+function onNative(msg) {
+  if (!msg || !msg.type) return;
+  if (msg.type === 'progress') {
+    pending.set(msg.key, { loaded: Number(msg.loaded) || 0, total: Number(msg.total) || 0, pct: Number(msg.pct) || -1 });
+    notify();
     return;
   }
-  meta.delete(url);
-  index[url] = {
-    track,
-    size: Number(size) || Number(entry && entry.size) || 0,
-    cachedAt: Date.now(),
-    lastPlayed: (entry && entry.lastPlayed) || 0,
-  };
-  saveIndex();
-  evictIfNeeded(url);
-  notify();
-}
-
-function evictIfNeeded(keepUrl) {
-  let total = offlineBytes();
-  if (total <= LIMIT_BYTES) return;
-  const items = offlineList().sort((a, b) => (a.lastPlayed || a.cachedAt || 0) - (b.lastPlayed || b.cachedAt || 0));
-  for (const item of items) {
-    if (total <= LIMIT_BYTES * 0.9) break;
-    if (item.url === keepUrl) continue;
-    removeEntry(item.url, false);
-    total -= Number(item.size) || 0;
+  if (msg.type === 'saved') {
+    pending.delete(msg.key);
+    meta.delete(msg.key);
+    refresh();
+    notify();
+    return;
+  }
+  if (msg.type === 'error') {
+    pending.delete(msg.key);
+    meta.delete(msg.key);
+    notify();
+    return;
+  }
+  if (msg.type === 'deleted' || msg.type === 'cleared') {
+    refresh();
+    notify();
   }
 }
 
-async function reconcile() {
-  if (typeof caches === 'undefined') return;
-  try {
-    const cache = await caches.open(CACHE_NAME);
-    const keys = await cache.keys();
-    const present = new Map(); // original url -> size
-    for (const req of keys) {
-      let original = null;
-      try {
-        const u = new URL(req.url);
-        if (u.pathname === '/__sonora_audio__/') original = u.searchParams.get('u');
-      } catch { /* not ours */ }
-      if (!original) continue;
-      let size = 0;
-      try {
-        const res = await cache.match(req);
-        if (res) size = Number(res.headers.get('X-Sonora-Size')) || Number(res.headers.get('content-length')) || 0;
-      } catch { /* ignore */ }
-      present.set(original, size);
-    }
-    for (const [url, size] of present) {
-      const entry = index[url];
-      if (!entry) continue;
-      if (!entry.cachedAt) entry.cachedAt = Date.now();
-      if (!entry.size && size) entry.size = size;
-    }
-    for (const url of Object.keys(index)) {
-      if (!present.has(url) && !meta.has(url)) delete index[url];
-    }
-    for (const req of keys) {
-      let original = null;
-      try {
-        const u = new URL(req.url);
-        if (u.pathname === '/__sonora_audio__/') original = u.searchParams.get('u');
-      } catch { /* ignore */ }
-      if (original && !index[original] && !meta.has(original)) {
-        try { await cache.delete(req); } catch { /* ignore */ }
-      }
-    }
-    saveIndex();
-  } catch { /* Cache API not available */ }
-  notify();
-}
-
-/** Start listening for cache events from the service worker. */
-export async function initCache(onChange) {
+/** Start listening for offline events. Only active in the APK. */
+export function initCache(onChange) {
   if (typeof onChange === 'function') listeners.add(onChange);
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-    try {
-      navigator.serviceWorker.addEventListener('message', (event) => {
-        const msg = event.data || {};
-        if (msg.type === 'sonora:audio-cached') handleCached(msg.url, msg.size);
-      });
-      navigator.serviceWorker.addEventListener('controllerchange', () => postConfig());
-    } catch { /* ignore */ }
+  if (!isApk) {
+    entries = [];
+    pending.clear();
+    notify();
+    return;
   }
-  await reconcile();
-  postConfig();
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      if (reg && reg.active) reg.active.postMessage({ type: 'config', cacheAudio: canAutoSave() });
-    } catch { /* ignore */ }
-  }
+  if (typeof window !== 'undefined') window.__androidOffline = onNative;
+  refresh();
+  notify();
 }

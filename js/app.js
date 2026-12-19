@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks,
-} from './api.js?v=8';
-import * as lyrics from './lyrics.js?v=8';
-import { Player } from './player.js?v=8';
-import * as cache from './cache.js?v=8';
+} from './api.js?v=9';
+import * as lyrics from './lyrics.js?v=9';
+import { Player } from './player.js?v=9';
+import * as cache from './cache.js?v=9';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -14,11 +14,11 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js?v=8';
-import * as account from './account.js?v=8';
+} from './youtube.js?v=9';
+import * as account from './account.js?v=9';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=8';
+} from './dom.js?v=9';
 
 const $ = (id) => document.getElementById(id);
 
@@ -770,16 +770,46 @@ function renderLiked() {
 }
 
 function renderOffline() {
+  const supported = cache.offlineSupported();
+  const block = $('offline-block');
+  if (block) block.hidden = !supported;
+  const settingsClear = $('clear-offline-btn');
+  if (settingsClear) settingsClear.hidden = !supported;
+  if (!supported) return;
+
   const list = $('offline-list');
   const items = cache.offlineList();
+  const pendingItems = cache.pendingList();
   const bytes = cache.offlineBytes();
   const count = items.length;
-  $('offline-size').textContent = count ? `${count} song${count === 1 ? '' : 's'} · ${cache.fmtBytes(bytes)}` : '';
-  $('offline-clear').hidden = !count;
+  const info = cache.storageInfo();
+  const free = info && info.free ? ` · ${cache.fmtBytes(info.free)} free` : '';
+  $('offline-size').textContent = count
+    ? `${count} song${count === 1 ? '' : 's'} · ${cache.fmtBytes(bytes)}${free}`
+    : (info && info.dir ? `${cache.fmtBytes(info.free)} free` : '');
+  $('offline-clear').hidden = !count && !pendingItems.length;
   list.replaceChildren();
-  if (!count) {
+
+  for (const p of pendingItems) {
+    const pct = p.pct >= 0 ? `${p.pct}%`
+      : (p.total > 0 ? `${Math.round((p.loaded / p.total) * 100)}%` : 'Saving…');
+    const row = h('div', { class: 'row-item is-saving' },
+      h('div', { class: 'row-main' },
+        artEl(p.track, 'row-art'),
+        h('div', { class: 'row-text' },
+          h('span', { class: 'row-title', text: p.track.title || 'Song' }),
+          h('span', { class: 'row-sub', text: `${p.track.artist || ''} · ${pct}` })
+        )
+      )
+    );
+    list.append(row);
+  }
+
+  if (!count && !pendingItems.length) {
     list.append(stateBox('download', 'No offline songs yet',
-      'Songs save by themselves as you play them. You can also tap the download button in the player.'));
+      'Songs save to your phone storage as you play them. You can also tap the download button in the player.'));
+    markPlaying();
+    markSaved();
     return;
   }
   const tracks = items.map((e) => e.track);
@@ -1241,7 +1271,7 @@ function updateSaveBtn() {
   const btn = $('np-save');
   if (!btn) return;
   const t = player.current;
-  if (!t || !isCacheable(t)) { btn.hidden = true; btn.classList.remove('is-saved', 'is-loading'); return; }
+  if (!t || !isCacheable(t) || !cache.offlineSupported()) { btn.hidden = true; btn.classList.remove('is-saved', 'is-loading'); return; }
   btn.hidden = false;
   const cached = cache.isCached(t);
   const pending = !cached && cache.isPending(t);
@@ -1415,11 +1445,11 @@ function init() {
     const t = player.current;
     if (!t || !isCacheable(t)) return;
     if (cache.isCached(t)) {
-      cache.remove(streamUrl(t));
+      cache.remove(t);
       toast('Removed from offline.');
     } else {
       cache.prefetch(t, { force: true });
-      toast('Saving for offline…');
+      toast('Saving to phone storage…');
     }
     updateSaveBtn();
   });
@@ -1491,16 +1521,28 @@ function init() {
   $('folder-input').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
   $('local-clear').addEventListener('click', clearLocal);
 
-  /* offline */
+  /* offline (APK only) */
   const auto = $('autosave-toggle');
-  auto.checked = cache.autoSaveEnabled();
-  auto.addEventListener('change', () => {
-    cache.setAutoSave(auto.checked);
-    account.markLocalChanged();
-    account.scheduleSync();
-    toast(auto.checked ? 'Songs will save while they play.' : 'Auto-save is off.');
-  });
-  $('offline-clear').addEventListener('click', () => {
+  if (auto) {
+    auto.checked = cache.autoSaveEnabled();
+    auto.addEventListener('change', () => {
+      cache.setAutoSave(auto.checked);
+      account.markLocalChanged();
+      account.scheduleSync();
+      toast(auto.checked ? 'Songs will save while they play.' : 'Auto-save is off.');
+    });
+  }
+  if (!cache.offlineSupported()) {
+    const ob = $('offline-block');
+    if (ob) ob.hidden = true;
+    const cob = $('clear-offline-btn');
+    if (cob) cob.hidden = true;
+    const saveBtn = $('np-save');
+    if (saveBtn) saveBtn.hidden = true;
+  }
+  const offClear = $('offline-clear');
+  if (offClear) offClear.addEventListener('click', () => {
+    if (!confirm('Remove all offline songs from your phone?')) return;
     cache.clearAll();
     toast('Offline songs cleared.');
   });
@@ -1577,8 +1619,8 @@ function init() {
   loadRadio();
   if (ytIsSignedIn()) loadYTPopular();
 
-  /* PWA service worker + audio cache */
-  if ('serviceWorker' in navigator) {
+  /* PWA service worker (web only). The APK loads bundled files from the app. */
+  if (!cache.isApk && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
   cache.initCache(onCacheChange);

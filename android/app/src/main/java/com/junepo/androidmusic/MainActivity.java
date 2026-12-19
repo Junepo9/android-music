@@ -1,23 +1,454 @@
 package com.junepo.androidmusic;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.StatFs;
+import android.util.Log;
+import android.view.KeyEvent;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
 public class MainActivity extends Activity {
+    private static final String TAG = "AndroidMusic";
+    private static final String START_URL = "https://junepo9.github.io/android-music/";
+    private static final String HOST = "junepo9.github.io";
+    private static final String BASE_PATH = "/android-music/";
+    private static final String OFFLINE_PATH = BASE_PATH + "__offline__/";
+
+    private WebView wv;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private SharedPreferences prefs;
+    private File musicDir;
+    private final Object lock = new Object();
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        WebView wv = new WebView(this);
+        prefs = getSharedPreferences("offline", MODE_PRIVATE);
+        musicDir = new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "AndroidMusic");
+        if (!musicDir.exists()) musicDir.mkdirs();
+
+        wv = new WebView(this);
+        wv.setBackgroundColor(Color.parseColor("#05050A"));
         setContentView(wv);
+
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        wv.setWebViewClient(new WebViewClient());
-        wv.loadUrl("https://junepo9.github.io/android-music/");
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
+
+        wv.addJavascriptInterface(new Bridge(), "AndroidMusic");
+        wv.setWebChromeClient(new WebChromeClient());
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (uri != null && HOST.equals(uri.getHost())) {
+                    String path = uri.getPath() == null ? "" : uri.getPath();
+                    if (path.startsWith(OFFLINE_PATH)) {
+                        String key = Uri.decode(path.substring(OFFLINE_PATH.length()));
+                        WebResourceResponse r = serveOffline(key, request.getRequestHeaders());
+                        if (r != null) return r;
+                        return super.shouldInterceptRequest(view, request);
+                    }
+                    if (path.startsWith(BASE_PATH)) {
+                        String rel = path.substring(BASE_PATH.length());
+                        if (rel.isEmpty()) rel = "index.html";
+                        WebResourceResponse r = serveAsset(rel);
+                        if (r != null) return r;
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) showFallback();
+            }
+        });
+        wv.loadUrl(START_URL);
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK && wv != null && wv.canGoBack()) {
+            wv.goBack();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    private void showFallback() {
+        String html = "<!doctype html><html><body style=\"margin:0;height:100vh;display:flex;align-items:center;justify-content:center;"
+                + "background:#05050a;color:#fff;font-family:sans-serif;text-align:center\">"
+                + "<div><h2>Cannot load Android's music</h2><p>Check your internet connection, then try again.</p>"
+                + "<button onclick=\"location.href='" + START_URL + "'\" style=\"padding:12px 26px;border:0;border-radius:999px;"
+                + "background:#0a84ff;color:#fff;font-size:16px\">Try again</button></div></body></html>";
+        wv.loadDataWithBaseURL(START_URL, html, "text/html", "utf-8", null);
+    }
+
+    /* ---------- bundled assets ---------- */
+
+    private WebResourceResponse serveAsset(String rel) {
+        try {
+            String clean = Uri.decode(rel);
+            if (clean.contains("..")) return null;
+            InputStream is = getAssets().open("www/" + clean);
+            String mime = guessMime(clean);
+            String enc = isText(mime) ? "utf-8" : null;
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-cache");
+            return new WebResourceResponse(mime, enc, 200, "OK", headers, is);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private boolean isText(String mime) {
+        return mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") || mime.contains("manifest") || mime.contains("svg");
+    }
+
+    private String guessMime(String name) {
+        String n = name.toLowerCase();
+        if (n.endsWith(".html") || n.endsWith(".htm")) return "text/html";
+        if (n.endsWith(".css")) return "text/css";
+        if (n.endsWith(".js") || n.endsWith(".mjs")) return "application/javascript";
+        if (n.endsWith(".json") || n.endsWith(".webmanifest")) return "application/manifest+json";
+        if (n.endsWith(".png")) return "image/png";
+        if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
+        if (n.endsWith(".webp")) return "image/webp";
+        if (n.endsWith(".svg")) return "image/svg+xml";
+        if (n.endsWith(".ico")) return "image/x-icon";
+        if (n.endsWith(".mp3")) return "audio/mpeg";
+        if (n.endsWith(".m4a")) return "audio/mp4";
+        if (n.endsWith(".ogg") || n.endsWith(".oga")) return "audio/ogg";
+        if (n.endsWith(".flac")) return "audio/flac";
+        if (n.endsWith(".wav")) return "audio/wav";
+        return "application/octet-stream";
+    }
+
+    /* ---------- offline playback with range support ---------- */
+
+    private File fileForKey(String key) {
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("tracks", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                if (key.equals(o.optString("key"))) {
+                    return new File(musicDir, o.optString("file"));
+                }
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    private WebResourceResponse serveOffline(String key, Map<String, String> reqHeaders) {
+        File f = fileForKey(key);
+        if (f == null || !f.exists()) {
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found",
+                    new HashMap<String, String>(), new ByteArrayInputStream("Not found".getBytes(StandardCharsets.UTF_8)));
+        }
+        try {
+            long total = f.length();
+            long start = 0;
+            long end = total - 1;
+            boolean partial = false;
+            String range = null;
+            if (reqHeaders != null) {
+                for (Map.Entry<String, String> e : reqHeaders.entrySet()) {
+                    if ("range".equalsIgnoreCase(e.getKey())) { range = e.getValue(); break; }
+                }
+            }
+            if (range != null && range.startsWith("bytes=")) {
+                String spec = range.substring(6).trim();
+                String[] parts = spec.split("-", -1);
+                if (parts.length == 2) {
+                    if (!parts[0].isEmpty()) {
+                        start = Long.parseLong(parts[0]);
+                        if (!parts[1].isEmpty()) end = Math.min(Long.parseLong(parts[1]), total - 1);
+                    } else if (!parts[1].isEmpty()) {
+                        start = Math.max(0, total - Long.parseLong(parts[1]));
+                    }
+                    partial = true;
+                }
+            }
+            if (start < 0) start = 0;
+            if (end >= total) end = total - 1;
+            if (start > end || total == 0) {
+                Map<String, String> h = new HashMap<>();
+                h.put("Content-Range", "bytes */" + total);
+                return new WebResourceResponse(guessMime(f.getName()), null, 416, "Range Not Satisfiable",
+                        h, new ByteArrayInputStream(new byte[0]));
+            }
+            FileInputStream fis = new FileInputStream(f);
+            long skipped = 0;
+            while (skipped < start) {
+                long n = fis.skip(start - skipped);
+                if (n <= 0) break;
+                skipped += n;
+            }
+            long len = end - start + 1;
+            InputStream is = new BoundedInputStream(fis, len);
+            Map<String, String> h = new HashMap<>();
+            h.put("Accept-Ranges", "bytes");
+            h.put("Content-Length", String.valueOf(len));
+            h.put("Access-Control-Allow-Origin", "*");
+            h.put("Cache-Control", "no-store");
+            String mime = guessMime(f.getName());
+            if (partial) {
+                h.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
+                return new WebResourceResponse(mime, null, 206, "Partial Content", h, is);
+            }
+            return new WebResourceResponse(mime, null, 200, "OK", h, is);
+        } catch (Exception e) {
+            Log.w(TAG, "serveOffline failed", e);
+            return null;
+        }
+    }
+
+    private static class BoundedInputStream extends InputStream {
+        private final InputStream in;
+        private long remaining;
+        BoundedInputStream(InputStream in, long limit) { this.in = in; this.remaining = limit; }
+        @Override public int read() throws IOException {
+            if (remaining <= 0) return -1;
+            int b = in.read();
+            if (b >= 0) remaining--;
+            return b;
+        }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            if (remaining <= 0) return -1;
+            int n = in.read(b, off, (int) Math.min(len, remaining));
+            if (n > 0) remaining -= n;
+            return n;
+        }
+        @Override public void close() throws IOException { in.close(); }
+    }
+
+    /* ---------- JS bridge ---------- */
+
+    private void emit(String jsObject) {
+        final String js = "window.__androidOffline && window.__androidOffline(" + jsObject + ")";
+        main.post(new Runnable() {
+            @Override public void run() {
+                if (wv != null) wv.evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    private JSONArray loadTracks() {
+        try { return new JSONArray(prefs.getString("tracks", "[]")); }
+        catch (Exception e) { return new JSONArray(); }
+    }
+
+    private void saveTracks(JSONArray arr) {
+        prefs.edit().putString("tracks", arr.toString()).apply();
+    }
+
+    private class Bridge {
+        @JavascriptInterface
+        public String listSaved() {
+            synchronized (lock) { return loadTracks().toString(); }
+        }
+
+        @JavascriptInterface
+        public boolean isApk() { return true; }
+
+        @JavascriptInterface
+        public String getStorage() {
+            try {
+                StatFs sf = new StatFs(musicDir.getAbsolutePath());
+                JSONObject o = new JSONObject();
+                o.put("free", sf.getAvailableBytes());
+                o.put("total", sf.getTotalBytes());
+                o.put("dir", musicDir.getAbsolutePath());
+                return o.toString();
+            } catch (Exception e) { return "{}"; }
+        }
+
+        @JavascriptInterface
+        public void saveTrack(final String key, final String url, final String trackJson) {
+            if (key == null || url == null) return;
+            new Thread(new Runnable() {
+                @Override public void run() { download(key, url, trackJson); }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void deleteSaved(final String key) {
+            if (key == null) return;
+            synchronized (lock) {
+                JSONArray arr = loadTracks();
+                JSONArray keep = new JSONArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    try {
+                        JSONObject o = arr.getJSONObject(i);
+                        if (key.equals(o.optString("key"))) {
+                            File f = new File(musicDir, o.optString("file"));
+                            if (f.exists()) f.delete();
+                        } else {
+                            keep.put(o);
+                        }
+                    } catch (Exception ignored) { }
+                }
+                saveTracks(keep);
+            }
+            emit("{\"type\":\"deleted\",\"key\":" + JSONObject.quote(key) + "}");
+        }
+
+        @JavascriptInterface
+        public void clearSaved() {
+            synchronized (lock) {
+                JSONArray arr = loadTracks();
+                for (int i = 0; i < arr.length(); i++) {
+                    try {
+                        File f = new File(musicDir, arr.getJSONObject(i).optString("file"));
+                        if (f.exists()) f.delete();
+                    } catch (Exception ignored) { }
+                }
+                saveTracks(new JSONArray());
+            }
+            emit("{\"type\":\"cleared\"}");
+        }
+    }
+
+    private String extFor(String mime, String url) {
+        String m = mime == null ? "" : mime.toLowerCase();
+        if (m.contains("mpeg") || m.contains("mp3")) return ".mp3";
+        if (m.contains("mp4") || m.contains("m4a") || m.contains("aac")) return ".m4a";
+        if (m.contains("ogg") || m.contains("opus")) return ".ogg";
+        if (m.contains("flac")) return ".flac";
+        if (m.contains("wav")) return ".wav";
+        String u = url == null ? "" : url.toLowerCase();
+        if (u.contains(".m4a")) return ".m4a";
+        if (u.contains(".ogg") || u.contains(".opus")) return ".ogg";
+        if (u.contains(".flac")) return ".flac";
+        if (u.contains(".wav")) return ".wav";
+        return ".mp3";
+    }
+
+    private void download(String key, String url, String trackJson) {
+        File tmp = null;
+        HttpURLConnection con = null;
+        try {
+            synchronized (lock) {
+                JSONArray arr = loadTracks();
+                for (int i = 0; i < arr.length(); i++) {
+                    if (key.equals(arr.getJSONObject(i).optString("key"))) {
+                        emit("{\"type\":\"saved\",\"key\":" + JSONObject.quote(key) + "}");
+                        return;
+                    }
+                }
+            }
+            String id = UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString();
+            tmp = new File(musicDir, id + ".part");
+
+            con = (HttpURLConnection) new URL(url).openConnection();
+            con.setInstanceFollowRedirects(true);
+            con.setConnectTimeout(20000);
+            con.setReadTimeout(60000);
+            con.setRequestProperty("User-Agent", "AndroidMusic/1.0");
+            con.setRequestProperty("Accept", "audio/*,*/*");
+            int code = con.getResponseCode();
+            if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+
+            String mime = con.getContentType();
+            long total = con.getContentLengthLong();
+            InputStream in = con.getInputStream();
+            OutputStream out = new FileOutputStream(tmp);
+            byte[] buf = new byte[65536];
+            long done = 0;
+            long lastEmit = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                done += n;
+                long now = System.currentTimeMillis();
+                if (now - lastEmit > 600) {
+                    lastEmit = now;
+                    int pct = total > 0 ? (int) Math.min(100, (done * 100 / total)) : -1;
+                    emit("{\"type\":\"progress\",\"key\":" + JSONObject.quote(key) + ",\"loaded\":" + done + ",\"total\":" + total + ",\"pct\":" + pct + "}");
+                }
+            }
+            out.flush();
+            out.close();
+            in.close();
+
+            String ext = extFor(mime, url);
+            File dest = new File(musicDir, id + ext);
+            if (dest.exists()) dest.delete();
+            if (!tmp.renameTo(dest)) {
+                // Cross-directory rename can fail; copy then delete.
+                FileInputStream fin = new FileInputStream(tmp);
+                FileOutputStream fout = new FileOutputStream(dest);
+                byte[] b = new byte[65536];
+                int r;
+                while ((r = fin.read(b)) > 0) fout.write(b, 0, r);
+                fin.close();
+                fout.close();
+                tmp.delete();
+            }
+
+            JSONObject entry = new JSONObject();
+            entry.put("key", key);
+            entry.put("file", dest.getName());
+            entry.put("size", done);
+            entry.put("savedAt", System.currentTimeMillis());
+            try { entry.put("track", new JSONObject(trackJson)); } catch (Exception e) { entry.put("track", new JSONObject()); }
+            synchronized (lock) {
+                JSONArray arr = loadTracks();
+                JSONArray next = new JSONArray();
+                boolean replaced = false;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    if (key.equals(o.optString("key"))) { next.put(entry); replaced = true; }
+                    else next.put(o);
+                }
+                if (!replaced) next.put(entry);
+                saveTracks(next);
+            }
+            emit("{\"type\":\"saved\",\"key\":" + JSONObject.quote(key) + ",\"size\":" + done + "}");
+        } catch (Exception e) {
+            Log.w(TAG, "download failed", e);
+            if (tmp != null && tmp.exists()) tmp.delete();
+            emit("{\"type\":\"error\",\"key\":" + JSONObject.quote(key) + ",\"message\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}");
+        } finally {
+            if (con != null) con.disconnect();
+        }
     }
 }
