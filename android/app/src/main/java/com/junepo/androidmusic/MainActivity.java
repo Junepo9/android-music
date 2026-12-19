@@ -18,6 +18,6 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         wv.setWebViewClient(new WebViewClient());
-        wv.loadUrl("https://hey-h5mb1d-preview.freebuff.site/");
+        wv.loadUrl("https://junepo9.github.io/android-music/");
     }
 }
