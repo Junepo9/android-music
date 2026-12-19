@@ -1,0 +1,518 @@
+/* Sonora — Google account, YouTube Music and sync. */
+import { cleanText } from './api.js';
+
+const CLIENT_KEY = 'sonora:yt:client:v1';
+const TOKEN_KEY = 'sonora:yt:token:v1';
+const SYNC_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const SCOPES = [
+  'openid',
+  'email',
+  'profile',
+  'https://www.googleapis.com/auth/youtube.readonly',
+  SYNC_SCOPE,
+].join(' ');
+const API_BASE = 'https://www.googleapis.com/youtube/v3/';
+const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+let refreshing = null;
+
+export function getClientId() {
+  try { return localStorage.getItem(CLIENT_KEY) || ''; } catch { return ''; }
+}
+
+export function setClientId(id) {
+  try {
+    const clean = String(id || '').trim();
+    if (clean) localStorage.setItem(CLIENT_KEY, clean);
+    else localStorage.removeItem(CLIENT_KEY);
+  } catch { /* ignore */ }
+  resetGIS();
+}
+
+export function redirectUri() {
+  try { return new URL('./', location.href).href; } catch { return location.origin + '/'; }
+}
+
+function readSession() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null');
+    return raw && typeof raw === 'object' ? raw : null;
+  } catch { return null; }
+}
+
+function writeSession(rec) {
+  try { localStorage.setItem(TOKEN_KEY, JSON.stringify(rec)); } catch { /* ignore */ }
+}
+
+export function getToken() {
+  const raw = readSession();
+  if (!raw || !raw.access_token) return null;
+  if (!raw.expires_at || Date.now() >= raw.expires_at - 30000) return null;
+  return raw;
+}
+
+function hasScope(token, scope) {
+  if (!token || typeof token.scope !== 'string' || !token.scope) return true;
+  return token.scope.split(/\s+/).includes(scope);
+}
+
+export function isSignedIn() {
+  const s = readSession();
+  return !!(s && s.profile && hasScope(s, SYNC_SCOPE));
+}
+
+export function getAccount() {
+  const s = readSession();
+  return (s && s.profile) || null;
+}
+
+export function isConnected() {
+  return !!getToken();
+}
+
+export function disconnect() {
+  try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+}
+
+function storeToken(accessToken, expiresIn, scope, profile, refreshToken) {
+  const old = readSession();
+  const rec = {
+    access_token: accessToken,
+    expires_at: Date.now() + (Number(expiresIn) || 3600) * 1000,
+    scope: String(scope || ''),
+    profile: profile || (old && old.profile) || null,
+    refresh_token: refreshToken || (old && old.refresh_token) || '',
+  };
+  writeSession(rec);
+  return rec;
+}
+
+async function refreshAccessToken() {
+  const s = readSession();
+  if (!s || !s.refresh_token) return null;
+  const clientId = getClientId();
+  if (!clientId) return null;
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    let res;
+    try {
+      res = await fetch(TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: clientId,
+          grant_type: 'refresh_token',
+          refresh_token: s.refresh_token,
+        }).toString(),
+      });
+    } catch {
+      throw new Error('Google is not reachable. Check your connection.');
+    }
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    if (!res.ok || !data || !data.access_token) {
+      const code = data && data.error;
+      if (code === 'invalid_grant' || res.status === 400 || res.status === 401) {
+        const cur = readSession();
+        if (cur) { cur.refresh_token = ''; cur.access_token = ''; cur.expires_at = 0; writeSession(cur); }
+        return null;
+      }
+      throw new Error('Could not renew your Google sign-in. Try again.');
+    }
+    return storeToken(data.access_token, data.expires_in, data.scope || s.scope, s.profile, data.refresh_token || s.refresh_token);
+  })();
+  try { return await refreshing; } finally { refreshing = null; }
+}
+
+export async function ensureToken() {
+  const valid = getToken();
+  if (valid) return valid;
+  if (!isSignedIn()) return null;
+  try { return await refreshAccessToken(); } catch { return null; }
+}
+
+async function fetchProfile(accessToken) {
+  try {
+    const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || (!data.email && !data.name)) return null;
+    return {
+      email: String(data.email || ''),
+      name: String(data.name || data.given_name || ''),
+      picture: String(data.picture || ''),
+    };
+  } catch { return null; }
+}
+
+function base64Url(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function makePkce() {
+  const bytes = new Uint8Array(48);
+  crypto.getRandomValues(bytes);
+  const verifier = base64Url(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return { verifier, challenge: base64Url(new Uint8Array(digest)) };
+}
+
+async function exchangeCode(code, verifier, redirect) {
+  let res;
+  try {
+    res = await fetch(TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: getClientId(),
+        code,
+        code_verifier: verifier,
+        grant_type: 'authorization_code',
+        redirect_uri: redirect,
+      }).toString(),
+    });
+  } catch {
+    throw new Error('Google is not reachable. Check your connection.');
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.access_token) {
+    const desc = (data && (data.error_description || data.error)) || ('error ' + res.status);
+    throw new Error('Google sign-in failed: ' + desc);
+  }
+  return data;
+}
+
+export async function connect(loginHint = '') {
+  const hint = typeof loginHint === 'string' ? loginHint.trim() : (loginHint && loginHint.email ? String(loginHint.email).trim() : '');
+  const clientId = getClientId();
+  if (!clientId) throw new Error('Add your Google Client ID first.');
+  const redirect = redirectUri();
+  const state = 'sonora' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  let pkce = null;
+  try { pkce = await makePkce(); } catch { pkce = null; }
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirect,
+    response_type: pkce ? 'code' : 'token',
+    scope: SCOPES,
+    include_granted_scopes: 'true',
+    state,
+    prompt: hint ? 'consent' : 'select_account consent',
+  });
+  if (hint) params.set('login_hint', hint);
+  if (pkce) {
+    params.set('access_type', 'offline');
+    params.set('code_challenge', pkce.challenge);
+    params.set('code_challenge_method', 'S256');
+  }
+  const popup = window.open('about:blank', 'sonora-google', 'width=520,height=660,menubar=no,toolbar=no');
+  if (!popup) throw new Error('Allow pop-ups for this page, then try again.');
+  try { popup.location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + params.toString(); } catch { /* ignore */ }
+
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const finish = (fn, value) => {
+      if (finished) return;
+      finished = true;
+      clearInterval(timer);
+      clearTimeout(deadline);
+      try { if (!popup.closed) popup.close(); } catch { /* ignore */ }
+      fn(value);
+    };
+    const fail = (msg) => finish(reject, new Error(msg));
+    const timer = setInterval(async () => {
+      if (popup.closed) { fail('Sign-in window closed.'); return; }
+      let href = '';
+      try { href = popup.location.href; } catch { return; }
+      if (!href || !href.startsWith(redirect)) return;
+      let url;
+      try { url = new URL(href); } catch { return; }
+      const query = url.searchParams;
+      const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+      const err = query.get('error') || hash.get('error');
+      const code = query.get('code');
+      const access = hash.get('access_token');
+      if (!err && !code && !access) return;
+      clearInterval(timer);
+      const gotState = query.get('state') || hash.get('state');
+      if (gotState !== state) { fail('Sign-in check failed. Try again.'); return; }
+      if (err) {
+        fail(err === 'access_denied' ? 'Sign-in was cancelled.' : 'Google sign-in failed: ' + err);
+        return;
+      }
+      try {
+        let token = access;
+        let expiresIn = hash.get('expires_in');
+        let scope = hash.get('scope');
+        let refresh = '';
+        if (code) {
+          if (!pkce) { fail('Sign-in could not be checked. Try again.'); return; }
+          const data = await exchangeCode(code, pkce.verifier, redirect);
+          token = data.access_token;
+          expiresIn = data.expires_in;
+          scope = data.scope || SCOPES;
+          refresh = data.refresh_token || '';
+        }
+        if (!token) { fail('Google did not return a token.'); return; }
+        const profile = await fetchProfile(token);
+        if (!profile) { fail('Could not read your Google profile. Try again.'); return; }
+        finish(resolve, storeToken(token, expiresIn, scope, profile, refresh));
+      } catch (e) {
+        fail((e && e.message) || 'Google sign-in failed.');
+      }
+    }, 400);
+    const deadline = setTimeout(() => fail('Sign-in took too long. Try again.'), 120000);
+  });
+}
+
+async function ytGet(path, params) {
+  const token = await ensureToken();
+  if (!token) throw new Error('Sign in with Google first.');
+  const url = API_BASE + path + '?' + new URLSearchParams(params).toString();
+  let res;
+  try {
+    res = await fetch(url, { headers: { Authorization: 'Bearer ' + token.access_token, Accept: 'application/json' } });
+  } catch {
+    throw new Error('YouTube is not reachable. Check your connection.');
+  }
+  if (res.status === 401) {
+    const cur = readSession();
+    if (cur) { cur.access_token = ''; cur.expires_at = 0; writeSession(cur); }
+    const next = await ensureToken();
+    if (next) return ytGetOnce(path, params, next);
+    throw new Error('Your Google sign-in ended. Sign in again.');
+  }
+  return parseYT(res);
+}
+
+async function ytGetOnce(path, params, token) {
+  const url = API_BASE + path + '?' + new URLSearchParams(params).toString();
+  let res;
+  try {
+    res = await fetch(url, { headers: { Authorization: 'Bearer ' + token.access_token, Accept: 'application/json' } });
+  } catch {
+    throw new Error('YouTube is not reachable. Check your connection.');
+  }
+  return parseYT(res);
+}
+
+async function parseYT(res) {
+  if (res.status === 401) throw new Error('Your Google sign-in ended. Sign in again.');
+  if (!res.ok) {
+    let msg = 'YouTube request failed (' + res.status + ').';
+    try {
+      const data = await res.json();
+      if (data && data.error && data.error.message) msg = String(data.error.message);
+    } catch { /* ignore */ }
+    if (res.status === 403 && /quota|limit/i.test(msg)) msg = 'The YouTube daily limit is reached. Try again tomorrow.';
+    if (res.status === 403 && /not been used|disabled|not enabled/i.test(msg)) msg = 'Enable YouTube Data API v3 for your Google project.';
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+function parseISODuration(s) {
+  const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(String(s || ''));
+  if (!m) return 0;
+  return (Number(m[1]) || 0) * 86400 + (Number(m[2]) || 0) * 3600 + (Number(m[3]) || 0) * 60 + Math.round(Number(m[4]) || 0);
+}
+
+function ytTrack(snippet, id) {
+  const th = (snippet && snippet.thumbnails) || {};
+  const art = th.medium || th.high || th.default || {};
+  return {
+    key: 'youtube:' + id,
+    source: 'youtube',
+    id,
+    title: cleanText((snippet && snippet.title) || 'YouTube video') || 'YouTube video',
+    artist: cleanText((snippet && (snippet.videoOwnerChannelTitle || snippet.channelTitle)) || 'YouTube'),
+    artwork: art.url || null,
+    duration: 0,
+    live: false,
+  };
+}
+
+async function addDurations(tracks) {
+  if (!tracks.length) return tracks;
+  const ids = tracks.map((t) => t.id).filter(Boolean);
+  const durations = new Map();
+  for (let i = 0; i < ids.length; i += 50) {
+    try {
+      const data = await ytGet('videos', { part: 'contentDetails', id: ids.slice(i, i + 50).join(',') });
+      for (const item of data.items || []) {
+        durations.set(item.id, parseISODuration(item.contentDetails && item.contentDetails.duration));
+      }
+    } catch { /* durations are optional */ }
+  }
+  for (const t of tracks) t.duration = durations.get(t.id) || 0;
+  return tracks;
+}
+
+export async function popularYouTube({ limit = 20, regionCode = 'US' } = {}) {
+  const data = await ytGet('videos', {
+    part: 'snippet,contentDetails',
+    chart: 'mostPopular',
+    videoCategoryId: '10',
+    regionCode: String(regionCode || 'US'),
+    maxResults: String(limit),
+  });
+  const tracks = [];
+  for (const item of data.items || []) {
+    const id = item && item.id;
+    const snippet = item && item.snippet;
+    if (!id || !snippet) continue;
+    if (/^(Deleted video|Private video)$/i.test(snippet.title || '')) continue;
+    const t = ytTrack(snippet, id);
+    t.duration = parseISODuration(item.contentDetails && item.contentDetails.duration);
+    tracks.push(t);
+  }
+  return tracks;
+}
+
+/* ---------- Google One Tap / GIS ---------- */
+
+let gisInitialized = false;
+let gisCredentialCallback = null;
+
+export function oneTapAvailable() {
+  return typeof window !== 'undefined' && !!window.google && !!window.google.accounts && !!window.google.accounts.id;
+}
+
+function ensureGISInit(onCredential) {
+  if (!oneTapAvailable()) return false;
+  const clientId = getClientId();
+  if (!clientId) return false;
+  gisCredentialCallback = typeof onCredential === 'function' ? onCredential : gisCredentialCallback;
+  if (gisInitialized) return true;
+  try {
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      callback: (resp) => {
+        if (resp && typeof resp.credential === 'string' && typeof gisCredentialCallback === 'function') {
+          gisCredentialCallback(resp.credential, resp);
+        }
+      },
+      auto_select: true,
+      cancel_on_tap_outside: false,
+      context: 'signin',
+      itp_support: true,
+    });
+    gisInitialized = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resetGIS() {
+  gisInitialized = false;
+  gisCredentialCallback = null;
+}
+
+export function startOneTap(onCredential, onStatus) {
+  if (!ensureGISInit(onCredential)) return false;
+  try {
+    window.google.accounts.id.prompt((notification) => {
+      if (typeof onStatus === 'function') onStatus(notification);
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function renderGoogleButton(container, onCredential) {
+  if (!container || !ensureGISInit(onCredential)) return false;
+  try {
+    if (container.replaceChildren) container.replaceChildren(); else container.innerHTML = '';
+    window.google.accounts.id.renderButton(container, {
+      theme: 'outline',
+      size: 'large',
+      type: 'standard',
+      shape: 'rectangular',
+      text: 'signin_with',
+      logo_alignment: 'left',
+      width: 280,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function disableAutoSelect() {
+  if (!oneTapAvailable()) return;
+  try { window.google.accounts.id.disableAutoSelect(); } catch { /* ignore */ }
+}
+
+export function decodeCredential(credential) {
+  try {
+    const parts = String(credential).split('.');
+    if (parts.length < 2) return null;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = decodeURIComponent(atob(b64).split('').map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join(''));
+    const data = JSON.parse(json);
+    return {
+      sub: String(data.sub || ''),
+      email: String(data.email || ''),
+      name: String(data.name || data.given_name || ''),
+      picture: String(data.picture || ''),
+    };
+  } catch { return null; }
+}
+
+export async function searchYouTube(query, limit = 25) {
+  const data = await ytGet('search', {
+    part: 'snippet',
+    q: String(query || ''),
+    type: 'video',
+    videoCategoryId: '10',
+    maxResults: String(limit),
+    safeSearch: 'none',
+  });
+  const tracks = [];
+  for (const item of data.items || []) {
+    const id = item && item.id && item.id.videoId;
+    const snippet = item && item.snippet;
+    if (!id || !snippet) continue;
+    if (/^(Deleted video|Private video)$/i.test(snippet.title || '')) continue;
+    tracks.push(ytTrack(snippet, id));
+  }
+  return addDurations(tracks);
+}
+
+export async function savedPlaylists() {
+  const data = await ytGet('playlists', { part: 'snippet,contentDetails', mine: 'true', maxResults: '25' });
+  return (data.items || []).map((p) => {
+    const th = (p.snippet && p.snippet.thumbnails) || {};
+    const art = th.medium || th.high || th.default || {};
+    return {
+      id: p.id,
+      title: cleanText(p.snippet && p.snippet.title) || 'Playlist',
+      count: Number(p.contentDetails && p.contentDetails.itemCount) || 0,
+      artwork: art.url || null,
+    };
+  }).filter((p) => p.id);
+}
+
+export async function playlistTracks(playlistId, limit = 50) {
+  const data = await ytGet('playlistItems', {
+    part: 'snippet,contentDetails',
+    playlistId: String(playlistId),
+    maxResults: String(limit),
+  });
+  const tracks = [];
+  const seen = new Set();
+  for (const item of data.items || []) {
+    const snippet = item && item.snippet;
+    const id = snippet && snippet.resourceId && snippet.resourceId.videoId;
+    if (!id || seen.has(id)) continue;
+    if (/^(Deleted video|Private video)$/i.test(snippet.title || '')) continue;
+    seen.add(id);
+    tracks.push(ytTrack(snippet, id));
+  }
+  return addDurations(tracks);
+}
