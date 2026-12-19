@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks,
-} from './api.js?v=4';
-import * as lyrics from './lyrics.js?v=4';
-import { Player } from './player.js?v=4';
-import * as cache from './cache.js?v=4';
+} from './api.js?v=5';
+import * as lyrics from './lyrics.js?v=5';
+import { Player } from './player.js?v=5';
+import * as cache from './cache.js?v=5';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -14,11 +14,11 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js?v=4';
-import * as account from './account.js?v=4';
+} from './youtube.js?v=5';
+import * as account from './account.js?v=5';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=4';
+} from './dom.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1513,7 +1513,6 @@ function init() {
     const on = perfToggle.checked;
     document.body.classList.toggle('perf', on);
     try { localStorage.setItem('sonora:perf:v1', on ? '1' : '0'); } catch { /* ignore */ }
-    account.markLocalChanged(); account.scheduleSync();
     toast(on ? 'Performance mode on.' : 'Performance mode off.');
   });
   const motionToggle = $('motion-toggle');
@@ -1532,6 +1531,7 @@ function init() {
   });
   const clearDataBtn = $('clear-data-btn');
   if (clearDataBtn) clearDataBtn.addEventListener('click', () => {
+    if (!confirm('Clear all saved data? This cannot be undone.')) return;
     try { localStorage.clear(); } catch { /* ignore */ }
     toast('Saved data cleared. Reload the page.');
   });
