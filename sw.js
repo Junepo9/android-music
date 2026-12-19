@@ -1,5 +1,8 @@
 /* Sonora — service worker. */
 const VERSION = 'sonora-shell-v7';
 const AUDIO_CACHE = 'sonora-audio-v1';
-self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(['./'])).then(() => self.skipWaiting())); });
-self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
+const KEY_PREFIX = '/__sonora_audio__/';
+const SHELL_ASSETS = ['./', './index.html', './styles.css', './js/app.js', './js/api.js', './js/player.js', './js/dom.js', './js/cache.js', './js/account.js', './js/youtube.js', './js/ytplayer.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+self.addEventListener('install', (event) => { event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())); });
+self.addEventListener('activate', (event) => { event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== AUDIO_CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('fetch', (event) => { const req = event.request; if (req.method !== 'GET') return; const url = req.url; let parsed; try { parsed = new URL(url); } catch { return; } if (parsed.origin !== self.location.origin) return; if (req.mode === 'navigate') { event.respondWith(fetch(req).then((res) => { const copy = res.clone(); caches.open(VERSION).then((cache) => cache.put('./index.html', copy)).catch(() => {}); return res; }).catch(() => caches.match('./index.html').then((hit) => hit || caches.match('./')))); return; } event.respondWith(caches.match(req).then((hit) => { if (hit) return hit; return fetch(req).then((res) => { if (res && res.ok) { const copy = res.clone(); caches.open(VERSION).then((cache) => cache.put(req, copy)).catch(() => {}); } return res; }); })); });
