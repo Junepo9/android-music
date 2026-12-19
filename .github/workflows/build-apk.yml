@@ -42,10 +42,17 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate launcher icon
+      - name: Cache debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-music-debug-keystore-v1
+
+      - name: Copy web app into APK assets
         run: |
-          pip install --quiet Pillow
-          python3 scripts/gen_icon.py
+          mkdir -p android/app/src/main/assets/www
+          cp index.html styles.css sw.js manifest.webmanifest android/app/src/main/assets/www/
+          cp -r icons js android/app/src/main/assets/www/
 
       - name: Build release APK
         working-directory: android
