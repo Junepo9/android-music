@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks,
-} from './api.js?v=3';
-import * as lyrics from './lyrics.js?v=3';
-import { Player } from './player.js?v=3';
-import * as cache from './cache.js?v=3';
+} from './api.js?v=4';
+import * as lyrics from './lyrics.js?v=4';
+import { Player } from './player.js?v=4';
+import * as cache from './cache.js?v=4';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -14,11 +14,11 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js?v=3';
-import * as account from './account.js?v=3';
+} from './youtube.js?v=4';
+import * as account from './account.js?v=4';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=3';
+} from './dom.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1348,6 +1348,10 @@ function onPlayerState(e) {
   const { playing, loading } = e.detail || {};
   setPlayBtn($('mini-toggle'), playing, loading);
   setPlayBtn($('np-toggle'), playing, loading);
+  const art = document.querySelector('.np-art-square');
+  if (art) art.classList.toggle('is-playing', !!playing);
+  const miniArt = document.querySelector('.mini-art');
+  if (miniArt) miniArt.classList.toggle('is-playing', !!playing);
   const t = player.current;
   if (playing && t && isCacheable(t) && cache.canAutoSave()) {
     // Save the next song before it starts, so it plays with no wait.
@@ -1380,6 +1384,18 @@ function init() {
   player.addEventListener('mode', updateModeButtons);
   player.addEventListener('error', () => toast('Could not play this. Try another one.'));
   player.addEventListener('playblocked', () => toast('Tap play to start the music.'));
+  player.addEventListener('queueend', async (e) => {
+    const t = (e.detail && e.detail.track) || player.current;
+    if (!t) return;
+    toast('Finding recommended songs…');
+    try {
+      const list = await audiusSearch(`${t.artist || ''} ${t.title || ''}`.trim(), 15);
+      const out = (list || []).filter((x) => x && x.key && x.key !== t.key);
+      if (!out.length) { toast('No more songs to play.'); return; }
+      player.playList(out, 0);
+      toast('Playing recommended songs');
+    } catch { toast('Could not load recommendations.'); }
+  });
 
   /* mini player */
   $('mini-open').addEventListener('click', openNP);
@@ -1487,6 +1503,37 @@ function init() {
   $('offline-clear').addEventListener('click', () => {
     cache.clearAll();
     toast('Offline songs cleared.');
+  });
+
+  /* Settings */
+  const perfToggle = $('perf-toggle');
+  const perfOn = localStorage.getItem('sonora:perf:v1') === '1';
+  if (perfToggle) { perfToggle.checked = perfOn; document.body.classList.toggle('perf', perfOn); }
+  if (perfToggle) perfToggle.addEventListener('change', () => {
+    const on = perfToggle.checked;
+    document.body.classList.toggle('perf', on);
+    try { localStorage.setItem('sonora:perf:v1', on ? '1' : '0'); } catch { /* ignore */ }
+    account.markLocalChanged(); account.scheduleSync();
+    toast(on ? 'Performance mode on.' : 'Performance mode off.');
+  });
+  const motionToggle = $('motion-toggle');
+  const motionOn = localStorage.getItem('sonora:motion:v1') !== '0';
+  if (motionToggle) { motionToggle.checked = motionOn; document.body.classList.toggle('no-motion', !motionOn); }
+  if (motionToggle) motionToggle.addEventListener('change', () => {
+    const on = motionToggle.checked;
+    document.body.classList.toggle('no-motion', !on);
+    try { localStorage.setItem('sonora:motion:v1', on ? '1' : '0'); } catch { /* ignore */ }
+    toast(on ? 'Animated cover on.' : 'Animated cover off.');
+  });
+  const clearOfflineBtn = $('clear-offline-btn');
+  if (clearOfflineBtn) clearOfflineBtn.addEventListener('click', () => {
+    cache.clearAll();
+    toast('Offline songs cleared.');
+  });
+  const clearDataBtn = $('clear-data-btn');
+  if (clearDataBtn) clearDataBtn.addEventListener('click', () => {
+    try { localStorage.clear(); } catch { /* ignore */ }
+    toast('Saved data cleared. Reload the page.');
   });
 
   /* Account (optional Google sign-in) and YouTube Music */

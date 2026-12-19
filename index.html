@@ -208,6 +208,25 @@
         <div class="list" id="local-list"></div>
       </section>
 
+      <section class="block" id="settings-block">
+        <div class="block-head"><h2>Settings</h2></div>
+        <div class="yt-card">
+          <label class="switch">
+            <input type="checkbox" id="perf-toggle">
+            <span>Performance mode (less blur, faster on low-end phones)</span>
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="motion-toggle" checked>
+            <span>Animated cover art while playing</span>
+          </label>
+          <div class="yt-actions">
+            <button class="btn ghost" id="clear-offline-btn" type="button">Clear offline songs</button>
+            <button class="btn ghost" id="clear-data-btn" type="button">Clear saved data</button>
+          </div>
+          <p class="hint">Performance mode turns off blur and heavy effects. It helps low-end phones run smoothly.</p>
+        </div>
+      </section>
+
       <section class="block">
         <div class="block-head"><h2>Liked</h2></div>
         <div class="list" id="liked-list"></div>
@@ -293,6 +312,6 @@
 <input type="file" id="file-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" multiple hidden>
 <input type="file" id="folder-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" webkitdirectory multiple hidden>
 
-<script type="module" src="js/app.js?v=3"></script>
+<script type="module" src="js/app.js?v=4"></script>
 </body>
 </html>

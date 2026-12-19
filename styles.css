@@ -635,3 +635,49 @@ body {
 #np-lyrics.is-on { color: var(--accent); }
 
 .np-art-wrap.hidden { display: none; }
+
+/* ================= Animated cover art ================= */
+.np-art-square.is-playing img {
+  animation: coverFloat 7s ease-in-out infinite;
+  transform-origin: center center;
+}
+@keyframes coverFloat {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  25% { transform: scale(1.05) rotate(1.5deg); }
+  50% { transform: scale(1.08) rotate(0deg); }
+  75% { transform: scale(1.05) rotate(-1.5deg); }
+}
+.mini-art.is-playing { animation: miniPulse 2s ease-in-out infinite; }
+@keyframes miniPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+body.no-motion .np-art-square.is-playing img,
+body.no-motion .mini-art.is-playing {
+  animation: none !important;
+}
+
+/* ================= Performance mode (low-end devices) ================= */
+body.perf .np-art-square.is-playing img,
+body.perf .mini-art.is-playing { animation: none !important; }
+body.perf * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.perf .mini, body.perf .tabbar, body.perf .toast, body.perf .np-bg {
+  background: rgba(18, 18, 30, .92) !important;
+}
+body.perf .np-art-square, body.perf .card-art, body.perf .row-art {
+  box-shadow: 0 4px 12px rgba(0,0,0,.35) !important;
+}
+
+/* ================= Apple-like polish ================= */
+.np-art-square { border-radius: 28px; }
+.card-art { border-radius: 22px; }
+.row-art { border-radius: 14px; }
+.mini-art { border-radius: 14px; }
+.btn { border-radius: 16px; }
+.searchbar { border-radius: 18px; }
+.seg { border-radius: 12px; }
+.tabbar { border-radius: 0; }
+#app { max-width: 860px; }
