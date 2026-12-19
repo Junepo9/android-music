@@ -37,8 +37,8 @@ Open `index.html` in a browser, or serve the folder with any static server:
 ## Android APK (beta)
 
 A real Android APK is built by the `Build Android APK` GitHub Actions workflow
-and attached to a release (latest: v1.0.10, `app-release.apk`). It is a WebView
-wrapper around the web app (beta quality).
+and attached to the latest release (`app-release.apk`). It is a WebView
+wrapper around the web app (beta quality). The APK loads the GitHub Pages site.
 
 Download: https://github.com/Junepo9/android-music/releases/latest
 
