@@ -21,7 +21,39 @@
 <div id="app">
   <main id="views">
     <section id="view-home" class="view is-active" aria-label="Home">
-      <header class="hero"><div class="hero-top"><div class="brand">Android's music</div></div></header>
+      <header class="hero">
+        <div class="hero-top">
+          <div class="brand"><span class="brand-mark"><svg><use href="#i-note"/></svg></span>Android's music</div>
+          <button class="hero-account" id="home-signin" type="button" aria-label="Sign in (optional)"><svg><use href="#i-account"/></svg><span id="home-signin-label">Sign in</span></button>
+        </div>
+        <p class="hero-hi" id="greet">Hello</p>
+        <h1 class="hero-title">Your music.<br><span class="grad">Free and fast.</span></h1>
+      </header>
+      <div class="chips" id="genre-chips" role="tablist" aria-label="Genres"></div>
+      <section class="block" id="reco-block" hidden>
+        <div class="block-head"><h2>For you</h2><span class="count" id="reco-note">Made for you</span></div>
+        <div class="row" id="reco-row"></div>
+      </section>
+      <section class="block" id="recent-block" hidden>
+        <div class="block-head"><h2>Recently played</h2></div>
+        <div class="row" id="recent-row"></div>
+      </section>
+      <section class="block">
+        <div class="block-head"><h2>Popular now</h2><span class="count">Full songs</span></div>
+        <div class="row" id="trending-row"></div>
+      </section>
+      <section class="block" id="yt-popular-block" hidden>
+        <div class="block-head"><h2>YouTube Music · Popular</h2><span class="count">Full songs</span></div>
+        <div class="row" id="yt-popular-row"></div>
+      </section>
+      <section class="block">
+        <div class="block-head"><h2>Live shows · Internet Archive</h2></div>
+        <div class="row" id="concerts-row"></div>
+      </section>
+      <section class="block">
+        <div class="block-head"><h2>Radio stations</h2></div>
+        <div class="list" id="radio-list"></div>
+      </section>
     </section>
   </main>
 </div>
