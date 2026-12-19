@@ -5,21 +5,21 @@
    - Prefetch: saves the next song before it starts.
 */
 
-const VERSION = 'sonora-shell-v11';
+const VERSION = 'sonora-shell-v12';
 const AUDIO_CACHE = 'sonora-audio-v1';
 const KEY_PREFIX = '/__sonora_audio__/';
 const SHELL_ASSETS = [
   './index.html',
   './styles.css',
-  './js/app.js?v=5',
-  './js/api.js?v=5',
-  './js/player.js?v=5',
-  './js/dom.js?v=5',
-  './js/cache.js?v=5',
-  './js/account.js?v=5',
-  './js/youtube.js?v=5',
-  './js/ytplayer.js?v=5',
-  './js/lyrics.js?v=5',
+  './js/app.js?v=6',
+  './js/api.js?v=6',
+  './js/player.js?v=6',
+  './js/dom.js?v=6',
+  './js/cache.js?v=6',
+  './js/account.js?v=6',
+  './js/youtube.js?v=6',
+  './js/ytplayer.js?v=6',
+  './js/lyrics.js?v=6',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
