@@ -1017,3 +1017,125 @@ body.perf .np-lyrics {
   background: rgba(18, 18, 30, .94) !important;
   box-shadow: 0 4px 14px rgba(0, 0, 0, .35) !important;
 }
+
+/* ================= Motion & optimization v4 ================= */
+
+/* GPU-friendly entrance for cards and rows */
+@keyframes riseIn {
+  from { opacity: 0; transform: translateY(12px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+.row .card { animation: riseIn .42s cubic-bezier(.22, .9, .3, 1) both; }
+.row .card:nth-child(1) { animation-delay: .01s; }
+.row .card:nth-child(2) { animation-delay: .03s; }
+.row .card:nth-child(3) { animation-delay: .05s; }
+.row .card:nth-child(4) { animation-delay: .07s; }
+.row .card:nth-child(5) { animation-delay: .09s; }
+.row .card:nth-child(6) { animation-delay: .11s; }
+.row .card:nth-child(7) { animation-delay: .13s; }
+.row .card:nth-child(8) { animation-delay: .15s; }
+.row .card:nth-child(n+9) { animation-delay: .17s; }
+.list .row-item { animation: riseIn .32s cubic-bezier(.22, .9, .3, 1) both; }
+.list .row-item:nth-child(1) { animation-delay: .01s; }
+.list .row-item:nth-child(2) { animation-delay: .025s; }
+.list .row-item:nth-child(3) { animation-delay: .04s; }
+.list .row-item:nth-child(4) { animation-delay: .055s; }
+.list .row-item:nth-child(5) { animation-delay: .07s; }
+.list .row-item:nth-child(n+6) { animation-delay: .085s; }
+
+/* Living gradient title */
+.hero-title .grad {
+  background: linear-gradient(100deg, #0a84ff 0%, #5e5ce6 28%, #bf5af2 55%, #0a84ff 100%);
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gradShift 7s linear infinite;
+}
+@keyframes gradShift { to { background-position: 220% center; } }
+
+/* Now playing: cover glow + light sweep while playing */
+.np-art-square.is-playing { animation: artGlow 3.2s ease-in-out infinite; }
+@keyframes artGlow {
+  0%, 100% { box-shadow: 0 30px 60px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .18), 0 0 44px rgba(10, 132, 255, .25); }
+  50% { box-shadow: 0 30px 72px rgba(0, 0, 0, .62), 0 0 0 1px rgba(255, 255, 255, .32), 0 0 84px rgba(94, 92, 230, .5); }
+}
+.np-art-square::after {
+  content: '';
+  position: absolute;
+  inset: -20%;
+  pointer-events: none;
+  z-index: 3;
+  background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, .2) 50%, transparent 62%);
+  transform: translateX(-120%);
+}
+.np-art-square.is-playing::after { animation: sheenSweep 5s ease-in-out infinite; }
+@keyframes sheenSweep {
+  0%, 58% { transform: translateX(-120%); }
+  100% { transform: translateX(120%); }
+}
+
+/* Now playing content enters in a short cascade */
+.np.is-open .np-meta { animation: riseIn .45s cubic-bezier(.22, .9, .3, 1) both; }
+.np.is-open .np-seek, .np.is-open .np-live { animation: riseIn .45s .05s cubic-bezier(.22, .9, .3, 1) both; }
+.np.is-open .np-controls { animation: riseIn .45s .09s cubic-bezier(.22, .9, .3, 1) both; }
+.np.is-open .np-volume { animation: riseIn .45s .13s cubic-bezier(.22, .9, .3, 1) both; }
+
+/* Play button: soft ring pulse while a song plays */
+.np-play { transition: transform .18s cubic-bezier(.2, .9, .3, 1.35), box-shadow .25s; }
+.np-play:active { transform: scale(.9); }
+.np-play.is-playing { animation: playPulse 2.6s ease-in-out infinite; }
+@keyframes playPulse {
+  0%, 100% { box-shadow: 0 16px 38px rgba(10, 132, 255, .5), 0 0 0 0 rgba(10, 132, 255, .32), inset 0 2px 0 rgba(255, 255, 255, .55); }
+  50% { box-shadow: 0 16px 46px rgba(10, 132, 255, .72), 0 0 0 12px rgba(10, 132, 255, 0), inset 0 2px 0 rgba(255, 255, 255, .55); }
+}
+
+/* Buttons: quick press feedback and active glow */
+.icon-btn svg { transition: transform .16s ease; }
+.icon-btn:active svg { transform: scale(.84); }
+.icon-btn.is-on { color: #6cb8ff; }
+.icon-btn.is-on svg { filter: drop-shadow(0 0 10px rgba(10, 132, 255, .7)); }
+.card-art, .row-art { transition: transform .2s cubic-bezier(.2, .9, .3, 1.2), box-shadow .25s; }
+.card:active .card-art, .row-item:active .row-art { transform: scale(.94); }
+
+/* Mini player: compact, like the control panel music card */
+.mini { transition: box-shadow .3s ease, transform .3s ease; }
+.mini .icon-btn { width: 38px; height: 38px; }
+.mini .icon-btn svg { width: 21px; height: 21px; }
+.mini.is-playing .mini-art.is-playing {
+  box-shadow: 0 0 0 2px rgba(10, 132, 255, .6), 0 0 24px rgba(10, 132, 255, .4), 0 12px 26px rgba(0, 0, 0, .45);
+}
+#mini-progress-fill { box-shadow: 0 0 10px rgba(10, 132, 255, .85); }
+
+/* Tabs */
+.tab { transition: color .2s, transform .18s; }
+.tab:active { transform: scale(.94); }
+.tab.is-active svg { animation: tabPop .34s cubic-bezier(.2, .9, .3, 1.4); }
+@keyframes tabPop { 50% { transform: translateY(-2px) scale(1.15); } }
+
+/* Smooth scroll + contained overscroll */
+html { scroll-behavior: smooth; overscroll-behavior-y: none; }
+.row, .chips { -webkit-overflow-scrolling: touch; }
+
+/* Motion off: no decorative animation */
+body.no-motion .card, body.no-motion .row-item, body.no-motion .grad,
+body.no-motion .np-art-square.is-playing, body.no-motion .np-art-square.is-playing::after,
+body.no-motion .np-play.is-playing, body.no-motion .np.is-open .np-meta,
+body.no-motion .np.is-open .np-seek, body.no-motion .np.is-open .np-live,
+body.no-motion .np.is-open .np-controls, body.no-motion .np.is-open .np-volume,
+body.no-motion .tab.is-active svg { animation: none !important; }
+
+/* Performance mode: also skip the new decorative motion */
+body.perf .card, body.perf .row-item, body.perf .grad,
+body.perf .np-art-square.is-playing, body.perf .np-art-square.is-playing::after,
+body.perf .np-play.is-playing, body.perf .tab.is-active svg,
+body.perf .np.is-open .np-meta, body.perf .np.is-open .np-seek,
+body.perf .np.is-open .np-controls, body.perf .np.is-open .np-volume { animation: none !important; }
+body.perf .np-art-square::after { display: none; }
+body.perf .np-bg { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .card, .row-item, .grad, .np-art-square.is-playing, .np-art-square.is-playing::after,
+  .np-play.is-playing, .tab.is-active svg, .np.is-open .np-meta, .np.is-open .np-seek,
+  .np.is-open .np-controls, .np.is-open .np-volume { animation: none !important; }
+}

@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks,
-} from './api.js?v=9';
-import * as lyrics from './lyrics.js?v=9';
-import { Player } from './player.js?v=9';
-import * as cache from './cache.js?v=9';
+} from './api.js?v=10';
+import * as lyrics from './lyrics.js?v=10';
+import { Player } from './player.js?v=10';
+import * as cache from './cache.js?v=10';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -14,11 +14,11 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js?v=9';
-import * as account from './account.js?v=9';
+} from './youtube.js?v=10';
+import * as account from './account.js?v=10';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=9';
+} from './dom.js?v=10';
 
 const $ = (id) => document.getElementById(id);
 
@@ -230,9 +230,16 @@ function cardEl(track, onPlay) {
 
 function markPlaying() {
   const key = player && player.current ? player.current.key : null;
-  document.querySelectorAll('[data-track-key]').forEach((el) => {
-    el.classList.toggle('is-current', el.dataset.trackKey === key);
+  document.querySelectorAll('.is-current').forEach((el) => {
+    if (el.dataset.trackKey && el.dataset.trackKey !== key) el.classList.remove('is-current');
   });
+  if (!key) return;
+  let sel;
+  try {
+    const esc = window.CSS && CSS.escape ? CSS.escape(key) : String(key).replace(/["\\]/g, '\\$&');
+    sel = '[data-track-key="' + esc + '"]';
+    document.querySelectorAll(sel).forEach((el) => el.classList.add('is-current'));
+  } catch { /* keep old state */ }
 }
 
 function markSaved() {
@@ -1318,7 +1325,19 @@ function updateNP() {
   updateModeButtons();
 }
 
-function onTime({ current, duration, live, buffered }) {
+let timeRaf = 0;
+let timeLast = null;
+
+function onTime(info) {
+  timeLast = info || {};
+  if (timeRaf) return;
+  timeRaf = requestAnimationFrame(() => {
+    timeRaf = 0;
+    applyTime(timeLast || {});
+  });
+}
+
+function applyTime({ current, duration, live, buffered }) {
   const pct = duration > 0 ? Math.min(100, (current / duration) * 100) : 0;
   const bufPct = !live && duration > 0 && buffered > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
   $('mini-progress-fill').style.width = live ? '100%' : pct + '%';
@@ -1382,6 +1401,9 @@ function onPlayerState(e) {
   if (art) art.classList.toggle('is-playing', !!playing);
   const miniArt = document.querySelector('.mini-art');
   if (miniArt) miniArt.classList.toggle('is-playing', !!playing);
+  document.body.classList.toggle('is-playing', !!playing);
+  const mini = $('mini');
+  if (mini) mini.classList.toggle('is-playing', !!playing);
   const t = player.current;
   if (playing && t && isCacheable(t) && cache.canAutoSave()) {
     // Save the next song before it starts, so it plays with no wait.
@@ -1429,6 +1451,7 @@ function init() {
 
   /* mini player */
   $('mini-open').addEventListener('click', openNP);
+  $('mini-prev').addEventListener('click', () => player.prev());
   $('mini-toggle').addEventListener('click', () => player.toggle());
   $('mini-next').addEventListener('click', () => player.next(false));
 

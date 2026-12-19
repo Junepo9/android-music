@@ -3,9 +3,9 @@
    - The official YouTube IFrame player for YouTube tracks.
    - Queue, shuffle/repeat, buffering info, and lock-screen controls (Media Session).
 */
-import { streamUrl, isCacheable } from './api.js?v=9';
-import { offlineUrl } from './cache.js?v=9';
-import { YouTubeEngine } from './ytplayer.js?v=9';
+import { streamUrl, isCacheable } from './api.js?v=10';
+import { offlineUrl } from './cache.js?v=10';
+import { YouTubeEngine } from './ytplayer.js?v=10';
 
 
 /** The URL to give to the audio element for a track. */
@@ -27,6 +27,9 @@ export class Player extends EventTarget {
     this.mode = 'audio'; // 'audio' | 'youtube'
     this._ytPlaying = false;
     this._ytTicker = 0;
+    this._native = null; // AndroidMusic bridge (APK only)
+    this._nativeKey = '';
+    this._nativeLast = 0;
     this.yt = null;
     if (ytContainer) {
       this.yt = new YouTubeEngine(ytContainer, {
@@ -36,6 +39,7 @@ export class Player extends EventTarget {
     }
     this._bindAudio();
     this._bindMediaSession();
+    this._bindNativeMedia();
   }
 
   emit(type, detail) {
@@ -250,6 +254,7 @@ export class Player extends EventTarget {
       this.emit('track', { track: t });
       this.emit('state', { playing: false, loading: true });
       this._updateMediaSession();
+      this._syncNative(true);
       if (!this.yt) {
         this.loading = false;
         this.emit('state', { playing: false, loading: false });
@@ -286,6 +291,7 @@ export class Player extends EventTarget {
     this.emit('state', { playing: false, loading: true });
     this._emitBuffer();
     this._updateMediaSession();
+    this._syncNative(true);
     if (autoplay) this.play();
   }
 
@@ -338,7 +344,10 @@ export class Player extends EventTarget {
   _startYTTicker() {
     this._stopYTTicker();
     this._ytTicker = setInterval(() => {
-      if (this.mode === 'youtube') this.emit('time', this.timeInfo());
+      if (this.mode === 'youtube') {
+        this.emit('time', this.timeInfo());
+        this._syncNative(false);
+      }
     }, 250);
   }
 
@@ -392,6 +401,7 @@ export class Player extends EventTarget {
     a.addEventListener('timeupdate', () => {
       if (this.mode !== 'audio') return;
       this.emit('time', this.timeInfo());
+      this._syncNative(false);
     });
     a.addEventListener('progress', () => {
       if (this.mode !== 'audio') return;
@@ -440,8 +450,57 @@ export class Player extends EventTarget {
   }
 
   _setMediaState(s) {
-    if (!('mediaSession' in navigator)) return;
-    try { navigator.mediaSession.playbackState = s; } catch { /* not critical */ }
+    if ('mediaSession' in navigator) {
+      try { navigator.mediaSession.playbackState = s; } catch { /* not critical */ }
+    }
+    this._syncNative(true);
+  }
+
+  /* ---------- Android APK: media notification + control panel card ---------- */
+
+  _bindNativeMedia() {
+    if (typeof window === 'undefined') return;
+    const b = window.AndroidMusic;
+    if (!b || typeof b.updateMedia !== 'function') return;
+    this._native = b;
+    window.__androidMedia = (msg) => this._onNativeMedia(msg);
+  }
+
+  _syncNative(force = false) {
+    const b = this._native;
+    const t = this.current;
+    if (!b || !t) return;
+    const playing = this.playing;
+    const key = t.key + '|' + (playing ? '1' : '0');
+    const now = Date.now();
+    if (!force && key === this._nativeKey && now - this._nativeLast < 950) return;
+    this._nativeKey = key;
+    this._nativeLast = now;
+    const info = this.timeInfo();
+    const album = t.source === 'radio' ? "Android's music Radio"
+      : t.source === 'youtube' ? 'YouTube'
+        : t.album || "Android's music";
+    const payload = {
+      title: t.title || '',
+      artist: t.live ? 'LIVE · ' + (t.artist || '') : (t.artist || ''),
+      album,
+      artwork: t.artwork || '',
+      playing: !!playing,
+      live: !!t.live,
+      duration: info.duration || t.duration || 0,
+      position: info.current || 0,
+    };
+    try { b.updateMedia(JSON.stringify(payload)); } catch { /* ignore */ }
+  }
+
+  _onNativeMedia(msg) {
+    const action = msg && msg.action;
+    if (action === 'play') this.play();
+    else if (action === 'pause') this.pause();
+    else if (action === 'toggle') this.toggle();
+    else if (action === 'next') this.next(false);
+    else if (action === 'prev') this.prev();
+    else if (action === 'seek' && msg.position != null) this.seek(Number(msg.position) || 0);
   }
 
   _updateMediaSession() {

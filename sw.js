@@ -4,7 +4,7 @@
      an APK-only feature that uses the phone storage.
 */
 
-const VERSION = 'sonora-shell-v16';
+const VERSION = 'sonora-shell-v17';
 const AUDIO_CACHE = 'sonora-audio-v1';
 const KEY_PREFIX = '/__sonora_audio__/';
 const SHELL_ASSETS = [

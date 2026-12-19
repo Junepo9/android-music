@@ -1,9 +1,13 @@
 package com.junepo.androidmusic;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -30,6 +34,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +49,7 @@ public class MainActivity extends Activity {
     private static final String BASE_PATH = "/android-music/";
     private static final String OFFLINE_PATH = BASE_PATH + "__offline__/";
 
+    private static WeakReference<MainActivity> current;
     private WebView wv;
     private final Handler main = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
@@ -53,6 +59,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        current = new WeakReference<>(this);
+        askNotificationPermission();
         prefs = getSharedPreferences("offline", MODE_PRIVATE);
         musicDir = new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "AndroidMusic");
         if (!musicDir.exists()) musicDir.mkdirs();
@@ -102,6 +110,40 @@ public class MainActivity extends Activity {
             }
         });
         wv.loadUrl(START_URL);
+    }
+
+    private void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            try {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
+            } catch (Exception ignored) { }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (current != null && current.get() == this) current = null;
+        if (isFinishing()) PlaybackService.close(this);
+        super.onDestroy();
+    }
+
+    /** Called by PlaybackService when a media button or the notification is used. */
+    static void dispatchMediaAction(final String action, final long positionMs) {
+        final MainActivity a = current != null ? current.get() : null;
+        if (a == null) return;
+        a.main.post(new Runnable() {
+            @Override public void run() {
+                if (a.wv == null) return;
+                StringBuilder js = new StringBuilder("window.__androidMedia && window.__androidMedia({action:")
+                        .append(JSONObject.quote(action));
+                if ("seek".equals(action)) {
+                    js.append(",position:").append(positionMs / 1000.0);
+                }
+                js.append("})");
+                a.wv.evaluateJavascript(js.toString(), null);
+            }
+        });
     }
 
     @Override
@@ -329,6 +371,16 @@ public class MainActivity extends Activity {
                 saveTracks(keep);
             }
             emit("{\"type\":\"deleted\",\"key\":" + JSONObject.quote(key) + "}");
+        }
+
+        @JavascriptInterface
+        public void updateMedia(final String json) {
+            try {
+                JSONObject o = new JSONObject(json == null ? "{}" : json);
+                PlaybackService.update(MainActivity.this, o);
+            } catch (Exception e) {
+                Log.w(TAG, "updateMedia failed", e);
+            }
         }
 
         @JavascriptInterface
