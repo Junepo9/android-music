@@ -1,4 +1,6 @@
-/* Sonora — YouTube IFrame engine. */
+/* Sonora — YouTube IFrame engine (the official YouTube player).
+   It is only loaded when the user plays a YouTube track.
+*/
 
 let apiPromise = null;
 
