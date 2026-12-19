@@ -123,7 +123,7 @@ export function skeletonRows(list, n = 6) {
   for (let i = 0; i < n; i++) {
     list.append(h('div', { class: 'sk-row' },
       h('div', { class: 'sk sk-art' }),
-      h('div', { class: 'sk sk-lines' },
+      h('div', { class: 'sk-lines' },
         h('div', { class: 'sk sk-line' }),
         h('div', { class: 'sk sk-line short' })
       )
