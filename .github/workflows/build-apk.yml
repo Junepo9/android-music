@@ -21,6 +21,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
       - name: Set up Gradle
         uses: gradle/gradle-build-action@v3
         with:
@@ -28,7 +34,7 @@ jobs:
 
       - name: Build release APK
         working-directory: android
-        run: gradle assembleRelease
+        run: gradle assembleRelease --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
