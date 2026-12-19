@@ -1,1 +1,279 @@
-PLACEHOLDER_FULL
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07070c">
+  <meta name="description" content="Android's music — free music. Play songs from Audius, live shows from the Internet Archive, YouTube Music with your account, radio from around the world, and music on your phone. Songs save for offline play.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Android's music">
+  <title>Android's music — Free Music</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+
+<!-- Icon set -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6l-8.5 6L18 18V6zM8 6H6v12h2V6z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></symbol>
+  <symbol id="i-heart-outline" viewBox="0 0 24 24"><path d="M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><path d="M3.24 6.15C2.51 6.43 2 7.17 2 8v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.11-.89-2-2-2H8.3l8.26-3.34L15.88 1 3.24 6.15zM7 20c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm13-8h-2v-2h-2v2H4V8h16v4z"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+  <symbol id="i-account" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></symbol>
+</svg>
+
+<div id="app">
+  <main id="views">
+
+    <!-- HOME -->
+    <section id="view-home" class="view is-active" aria-label="Home">
+      <header class="hero">
+        <div class="hero-top">
+          <div class="brand"><span class="brand-mark"><svg><use href="#i-note"/></svg></span>Android's music</div>
+          <button class="hero-account" id="home-signin" type="button" aria-label="Sign in (optional)"><svg><use href="#i-account"/></svg><span id="home-signin-label">Sign in</span></button>
+        </div>
+        <p class="hero-hi" id="greet">Hello</p>
+        <h1 class="hero-title">Your music.<br><span class="grad">Free and fast.</span></h1>
+      </header>
+
+      <div class="chips" id="genre-chips" role="tablist" aria-label="Genres"></div>
+
+      <section class="block" id="reco-block" hidden>
+        <div class="block-head"><h2>For you</h2><span class="count" id="reco-note">Made for you</span></div>
+        <div class="row" id="reco-row"></div>
+      </section>
+
+      <section class="block" id="recent-block" hidden>
+        <div class="block-head"><h2>Recently played</h2></div>
+        <div class="row" id="recent-row"></div>
+      </section>
+
+      <section class="block">
+        <div class="block-head"><h2>Popular now</h2><span class="count">Full songs</span></div>
+        <div class="row" id="trending-row"></div>
+      </section>
+
+      <section class="block" id="yt-popular-block" hidden>
+        <div class="block-head"><h2>YouTube Music · Popular</h2><span class="count">Full songs</span></div>
+        <div class="row" id="yt-popular-row"></div>
+      </section>
+
+      <section class="block">
+        <div class="block-head"><h2>Live shows · Internet Archive</h2></div>
+        <div class="row" id="concerts-row"></div>
+      </section>
+
+      <section class="block">
+        <div class="block-head"><h2>Radio stations</h2></div>
+        <div class="list" id="radio-list"></div>
+      </section>
+    </section>
+
+    <!-- SEARCH -->
+    <section id="view-search" class="view" aria-label="Search">
+      <header class="view-head"><h1>Search</h1></header>
+      <div class="searchbar">
+        <svg><use href="#i-search"/></svg>
+        <input id="search-input" type="search" placeholder="Songs, artists, shows, stations" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search">
+        <button id="search-clear" type="button" aria-label="Clear search" hidden><svg><use href="#i-x"/></svg></button>
+      </div>
+      <div class="segmented" id="search-tabs" role="tablist" aria-label="Search type">
+        <button class="seg is-active" type="button" data-mode="songs" role="tab">Songs</button>
+        <button class="seg" type="button" data-mode="archive" role="tab">Live shows</button>
+        <button class="seg" type="button" data-mode="youtube" role="tab">YouTube</button>
+        <button class="seg" type="button" data-mode="radio" role="tab">Radio</button>
+      </div>
+      <div class="list" id="search-results"></div>
+    </section>
+
+    <!-- LIBRARY -->
+    <section id="view-library" class="view" aria-label="Library">
+      <header class="view-head"><h1>Library</h1></header>
+
+      <div class="lib-card">
+        <div class="lib-card-top">
+          <div class="lib-card-icon"><svg><use href="#i-folder"/></svg></div>
+          <div>
+            <h2>Music on this phone</h2>
+            <p>Pick songs or a folder. Your files never leave the phone.</p>
+          </div>
+        </div>
+        <div class="lib-actions">
+          <button class="btn primary" id="btn-files" type="button"><svg><use href="#i-plus"/></svg>Add songs</button>
+          <button class="btn ghost" id="btn-folder" type="button"><svg><use href="#i-folder"/></svg>Add folder</button>
+        </div>
+      </div>
+
+      <section class="block" id="offline-block">
+        <div class="block-head"><h2>Offline <span id="offline-size" class="count"></span></h2><button class="link" id="offline-clear" type="button" hidden>Clear</button></div>
+        <label class="switch">
+          <input type="checkbox" id="autosave-toggle" checked>
+          <span>Save songs while they play</span>
+        </label>
+        <p class="hint">Saved songs play with no internet. They do not load again.</p>
+        <div class="list" id="offline-list"></div>
+      </section>
+
+      <section class="block" id="account-block">
+        <div class="block-head"><h2>Account</h2><span id="acct-status" class="pill">Optional</span></div>
+        <div class="yt-card">
+          <div id="acct-signed-out">
+            <p class="hint"><b>Sign in is optional.</b> Android's music works without an account. Sign in with Google if you want to sync your liked songs, recently played, recommendations and settings on all your devices. You also get YouTube Music.</p>
+            <details class="acct-setup" id="acct-setup">
+              <summary>Set up Google (one time)</summary>
+              <ol class="steps">
+                <li>Open <b>console.cloud.google.com</b> and make a project.</li>
+                <li>Open <b>APIs &amp; Services → Library</b>. Enable <b>YouTube Data API v3</b> and <b>Google Drive API</b>.</li>
+                <li>In <b>Google Auth Platform → Audience</b> (OAuth consent screen), choose <b>External</b> and add your Google email as a test user.</li>
+                <li>Open <b>Clients → Create client → Web application</b>.</li>
+                <li>Add this JavaScript origin: <code id="acct-origin"></code></li>
+                <li>Add this redirect URI: <code id="acct-redirect"></code></li>
+                <li>Copy the Client ID, paste it here, and tap Save.</li>
+              </ol>
+            </details>
+            <div class="yt-form">
+              <input id="acct-client-input" type="text" placeholder="Paste Google Client ID" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Google Client ID">
+              <button class="btn ghost" id="acct-save-client" type="button">Save</button>
+            </div>
+            <div class="yt-actions acct-actions">
+              <div id="google-signin-btn" class="google-signin-btn" aria-label="Sign in with Google"></div>
+              <button class="btn primary" id="acct-signin" type="button"><svg><use href="#i-account"/></svg><span id="acct-signin-label">Sign in with Google</span></button>
+            </div>
+            <p class="hint" id="onetap-status" aria-live="polite"></p>
+            <p class="hint">You stay signed in on this device, even after you close the app. Android's music renews your sign-in by itself. Tap Sign out to leave.</p>
+          </div>
+          <div id="acct-signed-in" hidden>
+            <div class="acct-row">
+              <span class="acct-avatar" id="acct-avatar">G</span>
+              <div class="acct-who"><strong id="acct-name"></strong><span id="acct-email"></span></div>
+            </div>
+            <p class="sync-line" id="acct-sync-status"></p>
+            <div class="yt-actions">
+              <button class="btn primary" id="acct-sync-now" type="button"><svg><use href="#i-sync"/></svg><span id="acct-sync-now-label">Sync now</span></button>
+              <button class="btn ghost" id="acct-signout" type="button">Sign out</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="yt-block">
+        <div class="block-head"><h2>YouTube Music</h2><span id="yt-status" class="pill">Not connected</span></div>
+        <div class="yt-card">
+          <p class="hint" id="yt-hint">Sign in with Google above to play your YouTube Music playlists and liked songs.</p>
+          <div class="chips yt-playlists" id="yt-playlists" hidden></div>
+          <div class="list" id="yt-tracks" hidden></div>
+          <p class="yt-account" id="yt-account"></p>
+        </div>
+      </section>
+
+      <section class="block">
+        <div class="block-head"><h2>Local songs <span id="local-count" class="count"></span></h2><button class="link" id="local-clear" type="button" hidden>Clear</button></div>
+        <div class="list" id="local-list"></div>
+      </section>
+
+      <section class="block">
+        <div class="block-head"><h2>Liked</h2></div>
+        <div class="list" id="liked-list"></div>
+      </section>
+    </section>
+  </main>
+
+  <!-- MINI PLAYER -->
+  <div id="mini" class="mini" hidden>
+    <div class="mini-progress"><div id="mini-buffer" class="mini-buffer"></div><div id="mini-progress-fill"></div></div>
+    <button class="mini-body" id="mini-open" type="button" aria-label="Open player">
+      <img id="mini-art" class="mini-art" alt="" hidden>
+      <span id="mini-art-fb" class="mini-art fallback"><svg><use href="#i-note"/></svg></span>
+      <span class="mini-text"><strong id="mini-title"></strong><span id="mini-artist"></span></span>
+    </button>
+    <button class="icon-btn" id="mini-toggle" type="button" aria-label="Play"><svg><use href="#i-play"/></svg></button>
+    <button class="icon-btn" id="mini-next" type="button" aria-label="Next"><svg><use href="#i-next"/></svg></button>
+  </div>
+
+  <!-- TAB BAR -->
+  <nav class="tabbar" aria-label="Main">
+    <button class="tab is-active" type="button" data-view="home"><svg><use href="#i-home"/></svg><span>Home</span></button>
+    <button class="tab" type="button" data-view="search"><svg><use href="#i-search"/></svg><span>Search</span></button>
+    <button class="tab" type="button" data-view="library"><svg><use href="#i-library"/></svg><span>Library</span></button>
+  </nav>
+
+  <!-- NOW PLAYING -->
+  <div id="nowplaying" class="np" aria-hidden="true" aria-label="Now playing">
+    <div class="np-bg" id="np-bg"></div>
+    <div class="np-scrim"></div>
+    <div class="np-content">
+      <header class="np-head">
+        <button class="icon-btn round" id="np-close" type="button" aria-label="Close player"><svg><use href="#i-chevron-down"/></svg></button>
+        <span class="np-source" id="np-source">Android's music</span>
+        <span class="np-head-right">
+          <button class="icon-btn round" id="np-save" type="button" aria-label="Save for offline" hidden><svg><use href="#i-download"/></svg></button>
+          <button class="icon-btn round" id="np-like" type="button" aria-label="Like"><svg><use href="#i-heart-outline"/></svg></button>
+        </span>
+      </header>
+
+      <div class="np-art-wrap">
+        <div class="np-art-square" id="np-art-square">
+          <span class="np-art-fb"><svg><use href="#i-note"/></svg></span>
+          <img id="np-art" alt="" hidden>
+        </div>
+        <div class="yt-wrap" id="yt-wrap" hidden><div id="yt-player" class="yt-player"></div></div>
+      </div>
+
+      <div class="np-meta">
+        <h2 id="np-title"></h2>
+        <p id="np-artist"></p>
+      </div>
+
+      <div class="np-seek" id="np-seek-wrap">
+        <input class="rng" type="range" id="np-seek" min="0" max="1000" value="0" step="1" aria-label="Seek">
+        <div class="np-times"><span id="np-cur">0:00</span><span id="np-dur">0:00</span></div>
+      </div>
+      <div class="np-live" id="np-live" hidden><span class="live-dot"></span>LIVE RADIO</div>
+
+      <div class="np-controls">
+        <button class="icon-btn" id="np-shuffle" type="button" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
+        <button class="icon-btn big" id="np-prev" type="button" aria-label="Previous"><svg><use href="#i-prev"/></svg></button>
+        <button class="np-play" id="np-toggle" type="button" aria-label="Play"><svg><use href="#i-play"/></svg></button>
+        <button class="icon-btn big" id="np-next" type="button" aria-label="Next"><svg><use href="#i-next"/></svg></button>
+        <button class="icon-btn" id="np-repeat" type="button" aria-label="Repeat off"><svg><use href="#i-repeat"/></svg></button>
+      </div>
+
+      <div class="np-volume">
+        <svg><use href="#i-volume"/></svg>
+        <input class="rng" type="range" id="np-vol" min="0" max="100" value="100" step="1" aria-label="Volume">
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+
+<input type="file" id="file-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" multiple hidden>
+<input type="file" id="folder-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" webkitdirectory multiple hidden>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
