@@ -1,6 +1,0 @@
-line1
-this.audio.src = streamUrl(t);
-this.emit('track', { track: t });
-this.emit('state', { playing: false, loading: true });
-this._emitBuffer();
-line5
