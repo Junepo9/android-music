@@ -122,6 +122,12 @@ async function deezerChart(genreId, limit, signal) {
   return list;
 }
 
+/** Top songs right now from the Deezer chart (global). Returns up to `limit` tracks (max 100). */
+export async function deezerTopTracks({ limit = 100, signal } = {}) {
+  const list = await deezerChart('0', Math.min(100, Math.max(1, limit)), signal);
+  return list;
+}
+
 /** Search songs on Deezer (used to build personal recommendations). */
 export async function deezerSearch(query, limit = 6, signal) {
   const q = String(query || '').trim();

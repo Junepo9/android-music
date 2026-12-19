@@ -3,8 +3,8 @@
    - The official YouTube IFrame player for YouTube tracks.
    - Queue, shuffle/repeat, buffering info, and lock-screen controls (Media Session).
 */
-import { streamUrl, isCacheable } from './api.js?v=2';
-import { YouTubeEngine } from './ytplayer.js?v=2';
+import { streamUrl, isCacheable } from './api.js?v=3';
+import { YouTubeEngine } from './ytplayer.js?v=3';
 
 
 /** The URL to give to the audio element for a track. */

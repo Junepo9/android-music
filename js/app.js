@@ -2,10 +2,11 @@
 import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
-  streamUrl, isCacheable,
-} from './api.js?v=2';
-import { Player } from './player.js?v=2';
-import * as cache from './cache.js?v=2';
+  streamUrl, isCacheable, deezerTopTracks,
+} from './api.js?v=3';
+import * as lyrics from './lyrics.js?v=3';
+import { Player } from './player.js?v=3';
+import * as cache from './cache.js?v=3';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -13,11 +14,11 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js?v=2';
-import * as account from './account.js?v=2';
+} from './youtube.js?v=3';
+import * as account from './account.js?v=3';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=2';
+} from './dom.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -59,6 +60,7 @@ const state = {
   view: 'home',
   genre: '',
   trending: [],
+  top100: [],
   reco: loadReco(),
   ytPopular: [],
   concerts: [],
@@ -74,6 +76,9 @@ const state = {
 let searchCtrl = null;
 let searchTimer = 0;
 let seeking = false;
+let lyricsOpen = false;
+let lyricsData = { plain: '', synced: [] };
+let lyricsLoading = false;
 let lastBufPct = 0;
 let toastTimer = 0;
 let prefetchedKey = '';
@@ -322,6 +327,50 @@ async function loadTrending(force = false) {
     } else {
       $('trending-row').replaceChildren(stateBox('note', 'Could not load popular songs',
         (err && err.message) || 'Check your connection and try again.', 'Retry', () => loadTrending(true)));
+    }
+  }
+}
+
+/* ================= Top 100 songs (Deezer chart) ================= */
+
+function renderTop100() {
+  const row = $('top100-row');
+  if (!row) return;
+  row.replaceChildren();
+  if (!state.top100.length) {
+    row.append(stateBox('note', 'No songs yet', 'Try again later.', 'Reload', () => loadTop100(true)));
+    return;
+  }
+  state.top100.forEach((t, i) => row.append(cardEl(t, () => player.playList(state.top100, i))));
+  markPlaying();
+  markSaved();
+}
+
+async function loadTop100(force = false) {
+  const store = readJSON('sonora:top100:v1', null);
+  const hasCache = !!(store && Array.isArray(store.list) && store.list.length);
+  const fresh = hasCache && Date.now() - (Number(store.t) || 0) < TRENDING_TTL;
+  if (hasCache && !force) {
+    state.top100 = store.list;
+    renderTop100();
+    if (fresh) return;
+  } else {
+    skeletonCards($('top100-row'));
+  }
+  try {
+    const list = await deezerTopTracks({ limit: 100 });
+    if (!list.length) throw new Error('No songs found.');
+    writeJSON('sonora:top100:v1', { t: Date.now(), list });
+    state.top100 = list;
+    renderTop100();
+  } catch (err) {
+    if (hasCache) {
+      state.top100 = store.list;
+      renderTop100();
+      toast('You are offline. Showing saved songs.');
+    } else {
+      $('top100-row').replaceChildren(stateBox('note', 'Could not load top songs',
+        (err && err.message) || 'Check your connection and try again.', 'Retry', () => loadTop100(true)));
     }
   }
 }
@@ -1078,6 +1127,85 @@ function refreshAfterSync() {
   renderAccount();
 }
 
+/* ================= lyrics ================= */
+
+function renderLyrics() {
+  const body = $('np-lyrics-body');
+  if (!body) return;
+  body.replaceChildren();
+  if (lyricsLoading) {
+    body.append(h('p', { class: 'lyrics-line lyrics-muted', text: 'Loading lyrics…' }));
+    return;
+  }
+  const synced = lyricsData.synced || [];
+  const plain = lyricsData.plain || '';
+  if (synced.length) {
+    synced.forEach((l, i) => {
+      body.append(h('p', { class: 'lyrics-line', dataset: { idx: String(i), time: String(l.time) }, text: l.text || '♪' }));
+    });
+  } else if (plain) {
+    plain.split(/\n/).forEach((line) => {
+      body.append(h('p', { class: 'lyrics-line', text: line || ' ' }));
+    });
+  } else {
+    body.append(h('p', { class: 'lyrics-line lyrics-muted', text: 'No lyrics found for this song.' }));
+  }
+}
+
+function setLyricsOpen(open) {
+  lyricsOpen = !!open;
+  const panel = $('np-lyrics-panel');
+  const artWrap = document.querySelector('.np-art-wrap');
+  if (panel) panel.hidden = !lyricsOpen;
+  if (artWrap) artWrap.hidden = lyricsOpen;
+  const btn = $('np-lyrics');
+  if (btn) btn.classList.toggle('is-on', lyricsOpen);
+}
+
+async function loadLyricsFor(track) {
+  if (!track) { lyricsData = { plain: '', synced: [] }; renderLyrics(); return; }
+  // skip radio/live
+  if (track.live || track.source === 'radio') {
+    lyricsData = { plain: '', synced: [] };
+    renderLyrics();
+    const body = $('np-lyrics-body');
+    if (body) { body.replaceChildren(); body.append(h('p', { class: 'lyrics-line lyrics-muted', text: 'Lyrics are not available for live radio.' })); }
+    return;
+  }
+  lyricsLoading = true;
+  renderLyrics();
+  try {
+    const res = await lyrics.fetchLyrics(track);
+    lyricsData = res || { plain: '', synced: [] };
+  } catch {
+    lyricsData = { plain: '', synced: [] };
+  }
+  lyricsLoading = false;
+  renderLyrics();
+}
+
+function highlightLyric(time) {
+  if (!lyricsOpen) return;
+  const body = $('np-lyrics-body');
+  if (!body) return;
+  const lines = body.querySelectorAll('.lyrics-line[data-time]');
+  if (!lines.length) return;
+  let active = -1;
+  const synced = lyricsData.synced || [];
+  for (let i = 0; i < synced.length; i++) {
+    if (synced[i].time <= time + 0.3) active = i; else break;
+  }
+  lines.forEach((el, i) => {
+    el.classList.toggle('is-active', i === active);
+  });
+  if (active >= 0) {
+    const el = lines[active];
+    if (el && typeof el.scrollIntoView === 'function') {
+      try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* ignore */ }
+    }
+  }
+}
+
 /* ================= mini player & now playing ================= */
 
 function updateMini() {
@@ -1133,6 +1261,8 @@ function updateNP() {
   $('np-title').textContent = t.title;
   $('np-artist').textContent = t.artist;
   $('np-source').textContent = SOURCE_LABEL[t.source] || "Android's music";
+  setLyricsOpen(false);
+  loadLyricsFor(t);
   const bg = $('np-bg');
   bg.style.backgroundImage = t.artwork ? `url("${String(t.artwork).replace(/"/g, '%22')}")` : '';
   $('np-live').hidden = !t.live;
@@ -1159,6 +1289,7 @@ function onTime({ current, duration, live, buffered }) {
   lastBufPct = bufPct;
   $('np-cur').textContent = fmt(current);
   $('np-dur').textContent = fmt(duration);
+  if (lyricsOpen) highlightLyric(current);
   if (!seeking) {
     const seek = $('np-seek');
     seek.value = String(Math.round(pct * 10));
@@ -1255,6 +1386,7 @@ function init() {
   $('np-shuffle').addEventListener('click', () => player.toggleShuffle());
   $('np-repeat').addEventListener('click', () => player.cycleRepeat());
   $('np-like').addEventListener('click', () => { if (player.current) toggleLike(player.current); });
+  $('np-lyrics').addEventListener('click', () => setLyricsOpen(!lyricsOpen));
   $('np-save').addEventListener('click', () => {
     const t = player.current;
     if (!t || !isCacheable(t)) return;
@@ -1375,6 +1507,7 @@ function init() {
   renderReco();
   renderRecent();
   renderConcerts();
+  renderTop100();
   renderLiked();
   renderLocal();
   renderOffline();
@@ -1385,6 +1518,7 @@ function init() {
   setRangeFill(vol);
   loadTrending();
   loadConcerts();
+  loadTop100();
   loadRadio();
   if (ytIsSignedIn()) loadYTPopular();
 

@@ -38,6 +38,7 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></symbol>
   <symbol id="i-note" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></symbol>
+  <symbol id="i-lyrics" viewBox="0 0 24 24"><path d="M4 5h16v2H4V5zm0 4h16v2H4V9zm0 4h10v2H4v-2zm0 4h10v2H4v-2z"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
   <symbol id="i-account" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></symbol>
@@ -79,6 +80,11 @@
       <section class="block" id="yt-popular-block" hidden>
         <div class="block-head"><h2>YouTube Music · Popular</h2><span class="count">Full songs</span></div>
         <div class="row" id="yt-popular-row"></div>
+      </section>
+
+      <section class="block" id="top100-block">
+        <div class="block-head"><h2>Top 100 songs</h2><span class="count">Deezer chart</span></div>
+        <div class="row" id="top100-row"></div>
       </section>
 
       <section class="block">
@@ -229,6 +235,7 @@
         <button class="icon-btn round" id="np-close" type="button" aria-label="Close player"><svg><use href="#i-chevron-down"/></svg></button>
         <span class="np-source" id="np-source">Android's music</span>
         <span class="np-head-right">
+          <button class="icon-btn round" id="np-lyrics" type="button" aria-label="Lyrics"><svg><use href="#i-lyrics"/></svg></button>
           <button class="icon-btn round" id="np-save" type="button" aria-label="Save for offline" hidden><svg><use href="#i-download"/></svg></button>
           <button class="icon-btn round" id="np-like" type="button" aria-label="Like"><svg><use href="#i-heart-outline"/></svg></button>
         </span>
@@ -245,6 +252,10 @@
       <div class="np-meta">
         <h2 id="np-title"></h2>
         <p id="np-artist"></p>
+      </div>
+
+      <div class="np-lyrics" id="np-lyrics-panel" hidden>
+        <div class="np-lyrics-body" id="np-lyrics-body"></div>
       </div>
 
       <div class="np-seek" id="np-seek-wrap">
@@ -274,6 +285,6 @@
 <input type="file" id="file-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" multiple hidden>
 <input type="file" id="folder-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" webkitdirectory multiple hidden>
 
-<script type="module" src="js/app.js?v=2"></script>
+<script type="module" src="js/app.js?v=3"></script>
 </body>
 </html>
