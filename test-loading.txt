@@ -1,0 +1,1 @@
+this.emit('state', { playing: false, loading: true });
