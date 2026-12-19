@@ -1,6 +1,11 @@
-# Android's music — Free Music
+# Android's music — Free Music (WIP / Beta)
 
-A free music web app (PWA). Play full songs from Audius, live shows from the Internet Archive, radio stations from around the world, and your YouTube Music library. Songs save for offline play.
+> **Status: Work in progress (beta).** This project is not finished. Features may
+> break, change, or be removed. Use at your own risk.
+
+A free music web app (PWA). Play full songs from Audius, live shows from the
+Internet Archive, radio stations from around the world, and your YouTube Music
+library. Songs save for offline play.
 
 Live site: https://junepo9.github.io/android-music/
 Preview site: https://hey-h5mb1d-preview.freebuff.site/
@@ -14,18 +19,28 @@ Preview site: https://hey-h5mb1d-preview.freebuff.site/
 - YouTube Music integration with your Google account (optional).
 - Offline caching of songs.
 - Installable as a PWA (Add to Home Screen).
+- Android APK (beta, WebView wrapper) built by GitHub Actions.
 
 ## Tech
 
 - Plain HTML, CSS, and JavaScript (ES modules). No build step.
 - Service worker for offline support.
 - Audius API for music, Radio Browser for stations, Internet Archive for shows.
+- Android app: minimal WebView wrapper, built in CI (see `.github/workflows/`).
 
 ## Run locally
 
 Open `index.html` in a browser, or serve the folder with any static server:
 
     npx serve .
+
+## Android APK (beta)
+
+The APK is built by the `Build Android APK` GitHub Actions workflow and attached
+to a release. It is a WebView wrapper around the web app (beta quality).
+
+To build it yourself: run the workflow from the Actions tab, or trigger it by
+pushing a `v*` tag.
 
 ## Deploy
 
