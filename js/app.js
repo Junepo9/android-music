@@ -1176,8 +1176,16 @@ async function loadLyricsFor(track) {
   renderLyrics();
   try {
     const res = await lyrics.fetchLyrics(track);
+    if (!player.current || player.current.key !== track.key) {
+      lyricsLoading = false;
+      return;
+    }
     lyricsData = res || { plain: '', synced: [] };
   } catch {
+    if (!player.current || player.current.key !== track.key) {
+      lyricsLoading = false;
+      return;
+    }
     lyricsData = { plain: '', synced: [] };
   }
   lyricsLoading = false;

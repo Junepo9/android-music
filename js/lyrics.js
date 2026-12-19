@@ -19,8 +19,13 @@ export function parseSynced(lrc) {
     if (!m) continue;
     const min = Number(m[1]);
     const sec = Number(m[2]);
-    const frac = m[3] ? Number(('0.' + m[3]).padEnd(4, '0').slice(0, 4)) : 0;
-    const time = min * 60 + sec + (m[3] ? Number(m[3]) / (m[3].length === 3 ? 1000 : 100) : 0);
+    const fracStr = m[3] || '';
+    let frac = 0;
+    if (fracStr) {
+      const div = fracStr.length === 1 ? 10 : (fracStr.length === 2 ? 100 : 1000);
+      frac = Number(fracStr) / div;
+    }
+    const time = min * 60 + sec + frac;
     const text = (m[4] || '').trim();
     if (!text && out.length && out[out.length - 1].text === '') continue;
     out.push({ time, text });
@@ -38,38 +43,43 @@ export async function fetchLyrics(track, signal) {
   const title = String(track.title || '').trim();
   const artist = String(track.artist || '').trim();
   if (!title) return { plain: '', synced: [] };
-  const url = 'https://lrclib.net/api/get?track_name=' + encodeURIComponent(title) +
-    '&artist_name=' + encodeURIComponent(artist);
+
+  let result = null;
   try {
+    const url = 'https://lrclib.net/api/get?track_name=' + encodeURIComponent(title) +
+      '&artist_name=' + encodeURIComponent(artist);
     const res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
-    if (!res.ok) {
+    if (res.ok) {
+      const data = await res.json();
+      result = {
+        plain: data.plainLyrics || '',
+        synced: parseSynced(data.syncedLyrics),
+      };
+    } else {
       // try search endpoint as fallback
       const sq = 'https://lrclib.net/api/search?track_name=' + encodeURIComponent(title) +
         '&artist_name=' + encodeURIComponent(artist);
       const r2 = await fetch(sq, { signal, headers: { Accept: 'application/json' } });
-      if (!r2.ok) throw new Error('no lyrics');
-      const arr = await r2.json();
-      const first = Array.isArray(arr) && arr.length ? arr[0] : null;
-      if (!first) throw new Error('no lyrics');
-      const result = {
-        plain: first.plainLyrics || '',
-        synced: parseSynced(first.syncedLyrics),
-      };
-      cache.set(k, result);
-      return result;
+      if (r2.ok) {
+        const arr = await r2.json();
+        const first = Array.isArray(arr) && arr.length ? arr[0] : null;
+        if (first) {
+          result = {
+            plain: first.plainLyrics || '',
+            synced: parseSynced(first.syncedLyrics),
+          };
+        }
+      }
     }
-    const data = await res.json();
-    const result = {
-      plain: data.plainLyrics || '',
-      synced: parseSynced(data.syncedLyrics),
-    };
-    cache.set(k, result);
-    return result;
   } catch (err) {
-    const result = { plain: '', synced: [] };
-    cache.set(k, result);
-    return result;
+    if (err && err.name === 'AbortError') return { plain: '', synced: [] };
+    result = null;
   }
+
+  if (result === null) return { plain: '', synced: [] };
+  // cache successful lookups (including "no lyrics") so we don't spam the API
+  cache.set(k, result);
+  return result;
 }
 
 export function clearLyricsCache() {

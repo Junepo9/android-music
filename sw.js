@@ -9,7 +9,6 @@ const VERSION = 'sonora-shell-v9';
 const AUDIO_CACHE = 'sonora-audio-v1';
 const KEY_PREFIX = '/__sonora_audio__/';
 const SHELL_ASSETS = [
-  './',
   './index.html',
   './styles.css',
   './js/app.js',
