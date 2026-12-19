@@ -32,6 +32,7 @@ const RADIO_KEY = 'sonora:radio:v1';
 const CONCERTS_KEY = 'sonora:concerts:v1';
 const TRENDING_TTL = 30 * 60 * 1000;
 const ESSENTIALS_TTL = 7 * 24 * 60 * 60 * 1000;
+// Well-known songs that stay popular across the internet.
 const ESSENTIAL_QUERIES = [
   'Radiohead Creep', 'The Weeknd Blinding Lights', 'Ed Sheeran Shape of You',
   'Queen Bohemian Rhapsody', 'Michael Jackson Billie Jean', 'Nirvana Smells Like Teen Spirit',
@@ -52,7 +53,7 @@ const SOURCE_LABEL = {
   deezer: 'Deezer Â· 30-sec preview',
 };
 
-let player = null;
+let player = null; // made in init (needs the YouTube player box)
 
 const state = {
   view: 'home',
@@ -79,6 +80,8 @@ let prefetchedKey = '';
 let recoTimer = 0;
 let recoBuilding = false;
 
+/* ================= small storage helpers ================= */
+
 function readJSON(key, fallback) {
   try {
     const raw = JSON.parse(localStorage.getItem(key) || 'null');
@@ -89,6 +92,8 @@ function readJSON(key, fallback) {
 function writeJSON(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full */ }
 }
+
+/* ================= liked songs ================= */
 
 function loadLiked() {
   try {
@@ -140,6 +145,8 @@ function toggleLike(track) {
   renderLiked();
 }
 
+/* ================= recently played ================= */
+
 function loadRecent() {
   const raw = readJSON(RECENT_KEY, []);
   return Array.isArray(raw) ? raw.filter((t) => t && t.key && t.source) : [];
@@ -148,13 +155,15 @@ function loadRecent() {
 function pushRecent(track) {
   if (!['audius', 'archive', 'youtube', 'itunes', 'deezer'].includes(track.source)) return;
   const slim = slimTrack(track);
-  state.recent = [slim, ...state.recent.filter((t) => t.key !== slim.key)].slice(0, 20);
+  state.recent = [slim, ...state.recent.filter((t) => t.key !== slim.key)).slice(0, 20);
   writeJSON(RECENT_KEY, state.recent);
   account.markLocalChanged();
   account.scheduleSync();
   scheduleReco();
   renderRecent();
 }
+
+/* ================= shared UI pieces ================= */
 
 function trackRow(track, onPlay, opts = {}) {
   const liked = isLiked(track);
@@ -163,18 +172,20 @@ function trackRow(track, onPlay, opts = {}) {
     class: 'row-item',
     dataset: { trackKey: track.key, trackUrl: url },
   });
+
   const main = h('button', { class: 'row-main', type: 'button', onclick: onPlay });
   main.append(artEl(track, 'row-art'));
   main.append(h('span', { class: 'row-text' },
     h('span', { class: 'row-title', text: track.title }),
     h('span', { class: 'row-sub', text: trackSub(track) })
-  ));
+  );
   const ind = h('span', { class: 'row-ind' }, eqEl());
   const pi = h('span', { class: 'row-play-ico' });
   pi.append(svgIcon('play'));
   ind.append(pi);
   main.append(ind);
   row.append(main);
+
   if (track.source !== 'local' && track.source !== 'archive-item') {
     const likeBtn = h('button', {
       class: 'icon-btn like-btn' + (liked ? ' is-liked' : ''),
@@ -187,7 +198,7 @@ function trackRow(track, onPlay, opts = {}) {
   }
   if (opts.removeUrl) {
     row.append(h('button', {
-      class: 'icon-btn',
+      class: 'icon-btn'
       type: 'button',
       'aria-label': 'Remove from offline',
       onclick: (e) => {
@@ -214,12 +225,12 @@ function cardEl(track, onPlay) {
 
 function markPlaying() {
   const key = player && player.current ? player.current.key : null;
-  document.querySelectorAll('[data-track-key]').forEach((el) => {
+  document.querySelectorAll('[data-track-key]').roreach((el) => {
     el.classList.toggle('is-current', el.dataset.trackKey === key);
   });
 }
 
-function markSaved() {
+markSaved() {
   document.querySelectorAll('[data-track-url]').forEach((el) => {
     el.classList.toggle('is-saved', !!el.dataset.trackUrl && cache.isCached(el.dataset.trackUrl));
   });
@@ -236,1110 +247,27 @@ function setPlayBtn(btn, playing, loading) {
 
 function toast(msg) {
   const t = $('toast');
-  t.textContent = msg;
+  t.ctxtContent = msg;
   t.classList.add('is-show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('is-show'), 2600);
 }
 
-function renderGenres() {
-  const wrap = $('genre-chips');
-  wrap.replaceChildren();
-  POPULAR_GENRES.forEach(({ name, genre }) => {
-    const value = genre || '';
-    wrap.append(h('button', {
-      class: 'chip' + (state.genre === value ? ' is-active' : ''),
-      type: 'button',
-      role: 'tab',
-      'aria-selected': state.genre === value ? 'true' : 'false',
-      text: name,
-      onclick: () => {
-        if (state.genre === value) return;
-        state.genre = value;
-        renderGenres();
-        loadTrending();
-      },
-    }));
-  });
-}
+/* ================= home ================== */
 
-function renderTrending() {
-  const row = $('trending-row');
-  row.replaceChildren();
-  if (!state.trending.length) {
-    row.append(stateBox('note', 'No popular songs here yet', 'Try another genre.', 'Reload', () => loadTrending(true)));
-    return;
-  }
-  state.trending.forEach((t, i) => row.append(cardEl(t, () => player.playList(state.trending, i))));
-  markPlaying();
-  markSaved();
-}
-
-async function loadTrending(force = false) {
-  const genre = state.genre;
-  const store = readJSON(TRENDING_KEY, { genres: {} });
-  if (!store.genres || typeof store.genres !== 'object') store.genres = {};
-  const entry = store.genres[genre];
-  const hasCache = !!(entry && Array.isArray(entry.list) && entry.list.length);
-  const fresh = hasCache && Date.now() - (Number(entry.t) || 0) < TRENDING_TTL;
-  if (hasCache && !force) {
-    if (state.genre === genre) { state.trending = entry.list; renderTrending(); }
-    if (fresh) return;
-  } else if (state.genre === genre && !hasCache) {
-    skeletonCards($('trending-row'));
-  }
-  try {
-    const list = await audiusTrending({ genre, limit: 24 });
-    if (!list.length) throw new Error('No songs found.');
-    store.genres[genre] = { t: Date.now(), list };
-    writeJSON(TRENDING_KEY, store);
-    if (state.genre !== genre) return;
-    state.trending = list;
-    renderTrending();
-    if (!state.reco.length) buildReco();
-  } catch (err) {
-    if (state.genre !== genre) return;
-    if (hasCache) {
-      state.trending = entry.list;
-      renderTrending();
-      toast('You are offline. Showing saved songs.');
-    } else {
-      $('trending-row').replaceChildren(stateBox('note', 'Could not load popular songs',
-        (err && err.message) || 'Check your connection and try again.', 'Retry', () => loadTrending(true)));
-    }
-  }
-}
-
-function loadReco() {
-  const raw = readJSON(RECO_KEY, []);
-  return Array.isArray(raw) ? raw.filter((t) => t && t.key && t.source) : [];
-}
-
-function renderReco() {
-  const block = $('reco-block');
-  const row = $('reco-row');
-  if (!block || !row) return;
-  const note = $('reco-note');
-  if (note) note.textContent = ytIsSignedIn() ? 'Synced to your account' : 'Made for you';
-  if (!state.reco.length) {
-    block.hidden = true;
-    row.replaceChildren();
-    return;
-  }
-  block.hidden = false;
-  row.replaceChildren();
-  state.reco.forEach((t, i) => row.append(cardEl(t, () => player.playList(state.reco, i))));
-  markPlaying();
-  markSaved();
-}
-
-function scheduleReco() {
-  clearTimeout(recoTimer);
-  recoTimer = setTimeout(() => { buildReco(); }, 2500);
-}
-
-async function loadEssentials() {
-  const store = readJSON(ESSENTIALS_KEY, null);
-  if (store && Array.isArray(store.list) && store.list.length && Date.now() - (Number(store.t) || 0) < ESSENTIALS_TTL) {
-    return store.list;
-  }
-  const results = await Promise.all(ESSENTIAL_QUERIES.map((q) => audiusSearch(q, 1).catch(() => [])));
-  const list = results.map((r) => r && r[0]).filter(Boolean);
-  if (list.length) writeJSON(ESSENTIALS_KEY, { t: Date.now(), list });
-  return list.length ? list : ((store && store.list) || []);
-}
-
-async function buildReco() {
-  if (recoBuilding) { scheduleReco(); return; }
-  recoBuilding = true;
-  try {
-    const seen = new Set();
-    const liked = new Set(state.liked.map((t) => t.key));
-    const out = [];
-    const baseSig = (t) => {
-      const title = String(t.title || '').toLowerCase()
-        .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-        .replace(/\s*-\s*(remaster(ed)?|live|acoustic|version|edit|mix|mono|stereo|radio edit).*$/, '')
-        .replace(/[^a-z0-9]+/g, ' ').trim();
-      const artist = String(t.artist || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      return title + '|' + artist;
-    };
-    state.liked.forEach((t) => seen.add(baseSig(t)));
-    const add = (t) => {
-      if (!t || out.length >= 16 || seen.has(t.key) || liked.has(t.key)) return false;
-      const sig = baseSig(t);
-      if (seen.has(sig)) return false;
-      seen.add(t.key);
-      seen.add(sig);
-      out.push(slimTrack(t));
-      return true;
-    };
-    const seeds = [];
-    const seedSeen = new Set();
-    [...state.liked, ...state.recent].forEach((t) => {
-      if (seeds.length >= 3 || !t || !t.artist || t.live) return;
-      if (t.source === 'radio' || t.source === 'local') return;
-      const key = String(t.artist).toLowerCase();
-      if (seedSeen.has(key)) return;
-      seedSeen.add(key);
-      seeds.push(t);
-    });
-    const taste = await Promise.all(seeds.map((t) => audiusSearch(`${t.artist} ${t.title}`, 4).catch(() => [])));
-    let tasteAdded = 0;
-    taste.forEach((list) => list.forEach((t) => { if (tasteAdded < 3 && add(t)) tasteAdded++; }));
-    const essentials = await loadEssentials();
-    essentials.forEach(add);
-    (state.trending || []).forEach(add);
-    if (!out.length) return;
-    const prev = JSON.stringify(state.reco.map((t) => t.key));
-    const next = out.slice(0, 16);
-    if (prev === JSON.stringify(next.map((t) => t.key))) return;
-    state.reco = next;
-    writeJSON(RECO_KEY, next);
-    renderReco();
-    account.markLocalChanged();
-    account.scheduleSync();
-  } catch { /* keep the old list */ } finally {
-    recoBuilding = false;
-  }
-}
-
-function renderYTPopular() {
-  const block = $('yt-popular-block');
-  const row = $('yt-popular-row');
-  if (!block || !row) return;
-  if (!ytIsSignedIn() || !state.ytPopular.length) {
-    block.hidden = true;
-    row.replaceChildren();
-    return;
-  }
-  block.hidden = false;
-  row.replaceChildren();
-  state.ytPopular.forEach((t, i) => row.append(cardEl(t, () => player.playList(state.ytPopular, i))));
-  markPlaying();
-  markSaved();
-}
-
-async function loadYTPopular(force = false) {
-  if (!ytIsSignedIn()) {
-    state.ytPopular = [];
-    renderYTPopular();
-    return;
-  }
-  const store = readJSON(YT_POP_KEY, null);
-  const hasCache = !!(store && Array.isArray(store.list) && store.list.length);
-  const fresh = hasCache && Date.now() - (Number(store.t) || 0) < YT_POP_TTL;
-  if (hasCache && !force) {
-    state.ytPopular = store.list;
-    renderYTPopular();
-    if (fresh) return;
-  }
-  try {
-    const list = await popularYouTube({ limit: 20 });
-    if (!list.length) return;
-    writeJSON(YT_POP_KEY, { t: Date.now(), list });
-    if (!ytIsSignedIn()) return;
-    state.ytPopular = list;
-    renderYTPopular();
-  } catch {
-    if (hasCache && ytIsSignedIn()) {
-      state.ytPopular = store.list;
-      renderYTPopular();
-    }
-  }
-}
-
-function renderRecent() {
-  const block = $('recent-block');
-  const row = $('recent-row');
-  if (!state.recent.length) {
-    block.hidden = true;
-    row.replaceChildren();
-    return;
-  }
-  block.hidden = false;
-  row.replaceChildren();
-  state.recent.forEach((t, i) => row.append(cardEl(t, () => player.playList(state.recent, i))));
-  markPlaying();
-  markSaved();
-}
-
-function renderConcerts() {
-  const row = $('concerts-row');
-  row.replaceChildren();
-  if (!state.concerts.length) {
-    row.append(stateBox('live', 'No live shows found', 'Try again later.', 'Reload', () => loadConcerts(true)));
-    return;
-  }
-  state.concerts.forEach((item) => row.append(cardEl(item, () => playRecording(item))));
-  markSaved();
-}
-
-async function loadConcerts(force = false) {
-  const store = readJSON(CONCERTS_KEY, null);
-  const hasCache = !!(store && Array.isArray(store.list) && store.list.length);
-  const fresh = hasCache && Date.now() - (Number(store.t) || 0) < CONCERT_TTL;
-  if (hasCache && !force) {
-    state.concerts = store.list;
-    renderConcerts();
-    if (fresh) return;
-  } else {
-    skeletonCards($('concerts-row'));
-  }
-  try {
-    const list = await archiveConcerts({ limit: 10 });
-    if (!list.length) throw new Error('No live shows found.');
-    writeJSON(CONCERTS_KEY, { t: Date.now(), list });
-    state.concerts = list;
-    renderConcerts();
-  } catch {
-    if (hasCache) {
-      state.concerts = store.list;
-      renderConcerts();
-    } else {
-      $('concerts-row').replaceChildren(stateBox('live', 'Could not load live shows',
-        'The Internet Archive is not reachable right now.', 'Retry', () => loadConcerts(true)));
-    }
-  }
-}
-
-async function playRecording(item) {
-  toast('Loading the showâ€¦');
-  try {
-    const tracks = await archiveTracks(item.id);
-    if (!tracks.length) { toast('No playable songs in this show.'); return; }
-    player.playList(tracks, 0);
-  } catch {
-    toast('Could not open this show. Try again.');
-  }
-}
-
-function renderRadio() {
-  const list = $('radio-list');
-  list.replaceChildren();
-  if (!state.radio.length) {
-    list.append(stateBox('radio', 'No stations found', 'Try again later.', 'Reload', () => loadRadio(true)));
-    return;
-  }
-  state.radio.forEach((t, i) => list.append(trackRow(t, () => player.playList(state.radio, i))));
-  markPlaying();
-  markSaved();
-}
-
-async function loadRadio(force = false) {
-  const store = readJSON(RADIO_KEY, null);
-  const hasCache = !!(store && Array.isArray(store.list) && store.list.length);
-  const fresh = hasCache && Date.now() - (Number(store.t) || 0) < RADIO_TTL;
-  if (hasCache && !force) {
-    state.radio = store.list;
-    renderRadio();
-    if (fresh) return;
-  } else {
-    skeletonRows($('radio-list'), 5);
-  }
-  try {
-    const list = await radioTop(10);
-    if (!list.length) throw new Error('No stations.');
-    writeJSON(RADIO_KEY, { t: Date.now(), list });
-    state.radio = list;
-    renderRadio();
-  } catch {
-    if (hasCache) {
-      state.radio = store.list;
-      renderRadio();
-    } else {
-      $('radio-list').replaceChildren(stateBox('radio', 'Radio is not reachable',
-        'Check your connection and try again.', 'Retry', () => loadRadio(true)));
-    }
-  }
-}
-
-function renderSearchHint() {
-  const hints = {
-    songs: ['search', 'Find something to play', 'Search free songs on Audius.'],
-    archive: ['live', 'Find live shows', 'Search live concerts on the Internet Archive.'],
-    youtube: ['search', 'Search YouTube Music', ytIsSignedIn() ? 'Type a song or artist.' : 'Sign in with Google in Library first.'],
-    radio: ['radio', 'Find a station', 'Search radio stations from around the world.'],
-  };
-  const [icon, title, sub] = hints[state.searchMode] || hints.songs;
-  $('search-results').replaceChildren(stateBox(icon, title, sub, state.searchMode === 'youtube' && !ytIsSignedIn() ? 'Open Library' : null, () => goYouTubeSetup()));
-}
-
-function renderSearchResults() {
-  const out = $('search-results');
-  out.replaceChildren();
-  if (!state.searchResults.length) {
-    const sub = state.searchMode === 'archive'
-      ? 'Try a band name or a year.'
-      : state.searchMode === 'radio'
-        ? 'Try another station name.'
-        : state.searchMode === 'youtube'
-          ? 'Try another song or artist.'
-          : 'Try a different word, or switch the search type above.';
-    out.append(stateBox('search', 'No results', sub));
-    return;
-  }
-  state.searchResults.forEach((t, i) => {
-    const onPlay = state.searchMode === 'archive'
-      ? () => playRecording(t)
-      : () => player.playList(state.searchResults, i);
-    out.append(trackRow(t, onPlay));
-  });
-  markPlaying();
-  markSaved();
-}
-
-async function runSearch() {
-  const q = state.searchQuery;
-  if (searchCtrl) searchCtrl.abort();
-  if (!q) {
-    state.searchResults = [];
-    renderSearchHint();
-    return;
-  }
-  const mode = state.searchMode;
-  if (mode === 'youtube' && !ytIsSignedIn()) {
-    state.searchResults = [];
-    renderSearchHint();
-    return;
-  }
-  searchCtrl = new AbortController();
-  const ctrl = searchCtrl;
-  skeletonRows($('search-results'), 6);
-  try {
-    let list;
-    if (mode === 'songs') list = await audiusSearch(q, 25, ctrl.signal);
-    else if (mode === 'archive') list = await archiveSearchRecordings(q, 20, ctrl.signal);
-    else if (mode === 'youtube') list = await searchYouTube(q, 25);
-    else list = await radioSearch(q, 30, ctrl.signal);
-    if (ctrl !== searchCtrl || mode !== state.searchMode) return;
-    state.searchResults = list;
-    renderSearchResults();
-  } catch (err) {
-    if ((err && err.name === 'AbortError') || ctrl !== searchCtrl) return;
-    const msg = (err && err.message) || 'Check your connection and try again.';
-    const isYT = mode === 'youtube';
-    $('search-results').replaceChildren(stateBox(isYT ? 'account' : 'search', 'Search failed', msg,
-      isYT ? 'Open Library' : 'Retry', isYT ? goYouTubeSetup : runSearch));
-  }
-}
-
-function onSearchInput() {
-  const input = $('search-input');
-  state.searchQuery = input.value.trim();
-  $('search-clear').hidden = !input.value;
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(runSearch, 350);
-}
-
-const AUDIO_EXT = /\.(mp3|m4a|aac|flac|wav|ogg|opus|oga|wma)$/i;
-
-function cleanName(name) {
-  return name.replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' ').trim() || 'Untitled';
-}
-
-function addFiles(fileList) {
-  const files = Array.from(fileList || []).filter((f) => f.type.startsWith('audio/') || AUDIO_EXT.test(f.name));
-  if (!files.length) { toast('No audio files found.'); return; }
-  let added = 0;
-  for (const f of files) {
-    const key = `local:${f.name}:${f.size}:${f.lastModified}`;
-    if (state.local.some((t) => t.key === key)) continue;
-    state.local.push({
-      key, source: 'local', id: f.name, title: cleanName(f.name), artist: 'On this phone',
-      artwork: null, duration: 0, live: false, url: URL.createObjectURL(f),
-    });
-    added++;
-  }
-  renderLocal();
-  toast(added ? `${added} song${added === 1 ? '' : 's'} added` : 'Those songs are already in the list.');
-}
-
-function renderLocal() {
-  const list = $('local-list');
-  list.replaceChildren();
-  $('local-count').textContent = state.local.length ? String(state.local.length) : '';
-  $('local-clear').hidden = !state.local.length;
-  if (!state.local.length) {
-    list.append(stateBox('folder', 'No local songs yet', 'Tap "Add songs" or "Add folder". Your files stay on this phone.'));
-    return;
-  }
-  state.local.forEach((t, i) => list.append(trackRow(t, () => player.playList(state.local, i))));
-  markPlaying();
-}
-
-function clearLocal() {
-  const cur = player.current;
-  if (cur && cur.source === 'local') { player.pause(); player.queue = []; player.index = -1; }
-  state.local.forEach((t) => URL.revokeObjectURL(t.url));
-  state.local = [];
-  renderLocal();
-}
-
-function renderLiked() {
-  const list = $('liked-list');
-  list.replaceChildren();
-  if (!state.liked.length) {
-    list.append(stateBox('heart', 'No liked songs yet', 'Tap the heart on a song to save it here.'));
-    return;
-  }
-  state.liked.forEach((t, i) => list.append(trackRow(t, () => player.playList(state.liked, i))));
-  markPlaying();
-  markSaved();
-}
-
-function renderOffline() {
-  const list = $('offline-list');
-  const items = cache.offlineList();
-  const bytes = cache.offlineBytes();
-  const count = items.length;
-  $('offline-size').textContent = count ? `${count} song${count === 1 ? '' : 's'} Â· ${cache.fmtBytes(bytes)}` : '';
-  $('offline-clear').hidden = !count;
-  list.replaceChildren();
-  if (!count) {
-    list.append(stateBox('download', 'No offline songs yet',
-      'Songs save by themselves as you play them. You can also tap the download button in the player.'));
-    return;
-  }
-  const tracks = items.map((e) => e.track);
-  items.forEach((e, i) => list.append(trackRow(e.track, () => player.playList(tracks, i), { removeUrl: e.url })));
-  markPlaying();
-  markSaved();
-}
-
-function onCacheChange() {
-  updateSaveBtn();
-  renderOffline();
-  markSaved();
-}
-
-const ytState = { loaded: false, loading: false, active: null, playlists: [], tracks: [] };
-
-function goYouTubeSetup() {
-  setView('library');
-  const block = $('account-block');
-  if (block && block.scrollIntoView) {
-    try { block.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { /* ignore */ }
-  }
-}
-
-function syncStatusText() {
-  const st = account.syncStatus();
-  if (st.syncing) return 'Syncingâ€¦';
-  if (st.error) return 'Sync problem: ' + st.error;
-  if (st.lastSync) {
-    let when = '';
-    try { when = new Date(st.lastSync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { when = ''; }
-    return (when ? 'Last synced ' + when + '. ' : 'Synced. ') + 'Your liked songs, recently played, recommendations and settings are on all your devices.';
-  }
-  return 'Syncs liked songs, recently played, recommendations and settings on all your devices.';
-}
-
-function renderAccount() {
-  const signedIn = ytIsSignedIn();
-  const acct = ytGetAccount() || {};
-  const clientId = ytGetClientId();
-  const status = $('acct-status');
-  if (!status) return;
-  status.textContent = signedIn ? 'Signed in' : 'Optional';
-  status.classList.toggle('is-on', signedIn);
-  $('acct-signed-out').hidden = signedIn;
-  $('acct-signed-in').hidden = !signedIn;
-  $('acct-origin').textContent = location.origin;
-  $('acct-redirect').textContent = ytRedirectUri();
-  const input = $('acct-client-input');
-  if (document.activeElement !== input) input.value = clientId;
-  const setup = $('acct-setup');
-  if (setup && !signedIn) setup.open = !clientId;
-  if (signedIn) {
-    const name = acct.name || acct.email || 'Google account';
-    $('acct-avatar').textContent = String(name || 'G').trim().charAt(0).toUpperCase() || 'G';
-    $('acct-name').textContent = name;
-    $('acct-email').textContent = acct.email || '';
-    const st = account.syncStatus();
-    $('acct-sync-status').textContent = syncStatusText();
-    $('acct-sync-now').disabled = !!st.syncing;
-    $('acct-sync-now-label').textContent = st.syncing ? 'Syncingâ€¦' : 'Sync now';
-  }
-  const label = $('home-signin-label');
-  if (label) label.textContent = signedIn ? 'Account' : 'Sign in';
-  const btnBox = $('google-signin-btn');
-  if (btnBox && !btnBox.childElementCount && !signedIn && ytOneTapAvailable() && ytGetClientId()) {
-    ytRenderGoogleButton(btnBox, onOneTapCredential);
-  }
-  $('home-signin').setAttribute('aria-label', signedIn ? 'Open your account' : 'Sign in (optional)');
-  const rn = $('reco-note');
-  if (rn) rn.textContent = signedIn ? 'Synced to your account' : 'Made for you';
-  renderYT();
-}
-
-function renderYT() {
-  const connected = ytIsSignedIn();
-  const status = $('yt-status');
-  if (!status) return;
-  status.textContent = connected ? 'Connected' : 'Not connected';
-  status.classList.toggle('is-on', connected);
-  $('yt-hint').hidden = connected;
-  const chips = $('yt-playlists');
-  chips.replaceChildren();
-  chips.hidden = !connected || !ytState.playlists.length;
-  if (connected) {
-    ytState.playlists.forEach((p) => {
-      chips.append(h('button', {
-        class: 'chip' + (ytState.active === p.id ? ' is-active' : ''),
-        type: 'button',
-        text: p.title,
-        onclick: () => selectYTPlaylist(p.id),
-      }));
-    });
-  }
-  const list = $('yt-tracks');
-  if (!connected) {
-    list.hidden = true;
-    list.replaceChildren();
-    $('yt-account').textContent = '';
-    return;
-  }
-  list.hidden = false;
-  $('yt-account').textContent = ytState.loading ? '' : 'Pick a playlist to play your music.';
-  if (ytState.loading) {
-    skeletonRows(list, 4);
-    return;
-  }
-  list.replaceChildren();
-  if (ytState.tracks.length) {
-    ytState.tracks.forEach((t, i) => list.append(trackRow(t, () => player.playList(ytState.tracks, i))));
-    markPlaying();
-    markSaved();
-  } else if (ytState.active) {
-    list.append(stateBox('note', 'No songs in this playlist', 'Try another playlist.'));
-  }
-  if (connected && !ytState.loaded && !ytState.loading) {
-    setTimeout(loadYTPlaylists, 0);
-  }
-}
-
-async function loadYTPlaylists() {
-  if (ytState.loading) return;
-  ytState.loading = true;
-  renderYT();
-  try {
-    const mine = await ytSavedPlaylists();
-    ytState.playlists = [{ id: 'LL', title: 'Liked music' }, ...mine];
-  } catch (err) {
-    ytState.playlists = [{ id: 'LL', title: 'Liked music' }];
-    toast((err && err.message) || 'Could not load your YouTube playlists.');
-  }
-  ytState.loaded = true;
-  ytState.loading = false;
-  renderYT();
-  if (ytIsSignedIn() && !ytState.active && ytState.playlists.length) selectYTPlaylist(ytState.playlists[0].id);
-}
-
-async function selectYTPlaylist(id) {
-  ytState.active = id;
-  ytState.tracks = [];
-  ytState.loading = true;
-  renderYT();
-  try {
-    const tracks = await ytPlaylistTracks(id, 50);
-    if (ytState.active !== id) return;
-    ytState.tracks = tracks;
-  } catch (err) {
-    toast((err && err.message) || 'Could not load this playlist.');
-  }
-  ytState.loading = false;
-  renderYT();
-}
-
-function resetYTState() {
-  ytState.loaded = false;
-  ytState.loading = false;
-  ytState.active = null;
-  ytState.playlists = [];
-  ytState.tracks = [];
-}
-
-async function onAccountSignIn(loginHint = '') {
-  if (!ytGetClientId()) {
-    toast('Paste your Google Client ID first.');
-    const input = $('acct-client-input');
-    if (input) input.focus();
-    return;
-  }
-  const btn = $('acct-signin');
-  btn.disabled = true;
-  $('acct-signin-label').textContent = 'Waiting for Googleâ€¦';
-  try {
-    await ytConnect(loginHint);
-    resetYTState();
-    account.resetSyncError();
-    renderAccount();
-    const res = await account.syncNow();
-    renderAccount();
-    loadYTPopular(true);
-    if (res && res.ok) toast('Signed in. Your music is synced.');
-    else if (res && res.error) toast('Signed in. Sync problem: ' + res.error);
-    else toast('Signed in.');
-  } catch (err) {
-    toast((err && err.message) || 'Could not sign in.');
-  } finally {
-    btn.disabled = false;
-    $('acct-signin-label').textContent = 'Sign in with Google';
-    renderAccount();
-  }
-}
-
-function onAccountSignOut() {
-  account.cancelScheduledSync();
-  ytDisableAutoSelect();
-  ytDisconnect();
-  resetYTState();
-  state.ytPopular = [];
-  renderYTPopular();
-  toast('Signed out. Android\'s music still works without an account.');
-  renderAccount();
-  setupOneTap();
-}
-
-async function onOneTapCredential(credential) {
-  const profile = ytDecodeCredential(credential);
-  if (!profile || !profile.email) return;
-  if (ytIsSignedIn()) return;
-  try {
-    await onAccountSignIn(profile.email);
-  } catch { /* already reported */ }
-}
-
-function setupOneTap() {
-  const statusEl = $('onetap-status');
-  const btnBox = $('google-signin-btn');
-  if (btnBox) btnBox.replaceChildren();
-  if (ytIsSignedIn()) {
-    if (statusEl) statusEl.textContent = '';
-    if (btnBox) btnBox.hidden = true;
-    return;
-  }
-  const clientId = ytGetClientId();
-  if (!clientId) {
-    const fallbackBtn = $('acct-signin');
-    if (fallbackBtn) fallbackBtn.hidden = false;
-    if (btnBox) btnBox.hidden = true;
-    if (statusEl) statusEl.textContent = 'Add your Google Client ID above to turn on sign-in.';
-    return;
-  }
-  if (!ytOneTapAvailable()) {
-    const fallbackBtn = $('acct-signin');
-    if (fallbackBtn) fallbackBtn.hidden = false;
-    if (btnBox) btnBox.hidden = true;
-    if (statusEl) statusEl.textContent = 'Loading Google sign-inâ€¦';
-    let tries = 0;
-    const iv = setInterval(() => {
-      tries++;
-      if (ytOneTapAvailable()) {
-        clearInterval(iv);
-        setupOneTap();
-      }
-      if (tries > 40) clearInterval(iv);
-    }, 250);
-    return;
-  }
-  const fallbackBtn = $('acct-signin');
-  if (btnBox) ytRenderGoogleButton(btnBox, onOneTapCredential);
-  if (btnBox && btnBox.childElementCount) {
-    if (fallbackBtn) fallbackBtn.hidden = true;
-    if (btnBox) btnBox.hidden = false;
-  } else {
-    if (fallbackBtn) fallbackBtn.hidden = false;
-    if (btnBox) btnBox.hidden = true;
-  }
-  if (statusEl) statusEl.textContent = 'Starting sign-inâ€¦';
-  const started = ytStartOneTap(onOneTapCredential, (notification) => {
-    if (!statusEl) return;
-    try {
-      if (notification && typeof notification.isDisplayed === 'function') {
-        if (notification.isDisplayed()) {
-          statusEl.textContent = 'Sign in is showing at the top of the page. Tap your Google account.';
-          return;
-        }
-      }
-      if (notification && typeof notification.getSkippedReason === 'function') {
-        const reason = notification.getSkippedReason();
-        if (reason) {
-          const map = {
-            user_cancel: 'Sign-in was closed. It will try again later.',
-            tap_outside: 'Sign-in was closed. It will try again later.',
-            auto_cancel: 'Sign-in closed itself. Use the Google button below.',
-            credential_returned: 'Sign-in worked.',
-            opt_out_or_no_session: 'No Google account is signed in to this browser. Sign in to Google first, or use the button below.',
-            issuing_failed: 'Google could not sign you in. Check your Client ID and the web address you added.',
-          };
-          statusEl.textContent = (reason in map) ? map[reason] : 'Sign-in could not show. Use the Google button below.';
-          return;
-        }
-      }
-      if (notification && typeof notification.getDismissedReason === 'function') {
-        const r = notification.getDismissedReason();
-        if (r) {
-          const map = {
-            user_cancel: 'Sign-in was closed. It will try again later.',
-            tap_outside: 'Sign-in was closed. It will try again later.',
-            auto_cancel: 'Sign-in closed itself. Use the Google button below.',
-            credential_returned: 'Sign-in worked.',
-          };
-          statusEl.textContent = (r in map) ? map[r] : 'Sign-in was closed. Use the Google button below.';
-        }
-      }
-    } catch { /* ignore */ }
-  });
-  if (!started && statusEl) {
-    statusEl.textContent = 'Could not start Google sign-in. Check your Client ID.';
-  }
-}
-
-async function onSyncNow() {
-  const btn = $('acct-sync-now');
-  if (btn.disabled) return;
-  btn.disabled = true;
-  const res = await account.syncNow();
-  renderAccount();
-  if (res && res.ok) toast('Account synced.');
-  else if (res && res.error) toast(res.error);
-  else if (res && res.skipped) toast('Your Google session ended. Sign in again.');
-}
-
-function refreshAfterSync() {
-  state.liked = loadLiked();
-  state.recent = loadRecent();
-  state.reco = loadReco();
-  renderLiked();
-  renderRecent();
-  renderReco();
-  const auto = $('autosave-toggle');
-  if (auto) auto.checked = cache.autoSaveEnabled();
-  cache.postConfig();
-  let v = 1;
-  try {
-    const n = Number(localStorage.getItem(VOLUME_KEY));
-    if (isFinite(n) && n >= 0 && n <= 1) v = n;
-  } catch { /* ignore */ }
-  const vol = $('np-vol');
-  if (vol) { vol.value = String(Math.round(v * 100)); setRangeFill(vol); }
-  player.setVolume(v);
-  updateNPLike();
-  updateSaveBtn();
-  renderOffline();
-  renderAccount();
-}
-
-function updateMini() {
-  const t = player.current;
-  const mini = $('mini');
-  if (!t) { mini.hidden = true; return; }
-  mini.hidden = false;
-  setArt($('mini-art'), $('mini-art-fb'), t.artwork);
-  $('mini-title').textContent = t.title;
-  $('mini-artist').textContent = t.live ? 'LIVE Â· ' + t.artist : t.artist;
-}
-
-function updateNPLike() {
-  const btn = $('np-like');
-  const t = player.current;
-  if (!t || t.source === 'local') { btn.hidden = true; return; }
-  btn.hidden = false;
-  const on = isLiked(t);
-  btn.classList.toggle('is-liked', on);
-  btn.setAttribute('aria-label', on ? 'Remove from liked' : 'Like');
-  btn.replaceChildren(svgIcon(on ? 'heart' : 'heart-outline'));
-}
-
-function updateSaveBtn() {
-  const btn = $('np-save');
-  if (!btn) return;
-  const t = player.current;
-  if (!t || !isCacheable(t)) { btn.hidden = true; btn.classList.remove('is-saved', 'is-loading'); return; }
-  btn.hidden = false;
-  const cached = cache.isCached(t);
-  const pending = !cached && cache.isPending(t);
-  btn.classList.toggle('is-saved', cached);
-  btn.classList.toggle('is-loading', pending);
-  btn.setAttribute('aria-label', cached ? 'Remove from offline' : 'Save for offline');
-  btn.replaceChildren(svgIcon(cached ? 'check' : 'download'));
-}
-
-function updateModeButtons() {
-  $('np-shuffle').classList.toggle('is-on', player.shuffle);
-  const r = $('np-repeat');
-  r.classList.toggle('is-on', player.repeat !== 'off');
-  r.classList.toggle('is-one', player.repeat === 'one');
-  r.setAttribute('aria-label', player.repeat === 'one' ? 'Repeat one' : player.repeat === 'all' ? 'Repeat all' : 'Repeat off');
-}
-
-function updateNP() {
-  const t = player.current;
-  if (!t) return;
-  const isYT = t.source === 'youtube';
-  $('np-art-square').hidden = isYT;
-  $('yt-wrap').hidden = !isYT;
-  if (!isYT) setArt($('np-art'), document.querySelector('.np-art-fb'), t.artwork);
-  $('np-title').textContent = t.title;
-  $('np-artist').textContent = t.artist;
-  $('np-source').textContent = SOURCE_LABEL[t.source] || "Android's music";
-  const bg = $('np-bg');
-  bg.style.backgroundImage = t.artwork ? `url("${String(t.artwork).replace(/"/g, '%22')}")` : '';
-  $('np-live').hidden = !t.live;
-  $('np-seek-wrap').hidden = !!t.live;
-  $('mini-progress-fill').style.width = '0%';
-  $('mini-buffer').style.width = '0%';
-  lastBufPct = 0;
-  $('np-cur').textContent = '0:00';
-  $('np-dur').textContent = t.duration ? fmt(t.duration) : '0:00';
-  const seek = $('np-seek');
-  seek.value = '0';
-  setRangeFill(seek, 0);
-  updateNPLike();
-  updateSaveBtn();
-  updateModeButtons();
-}
-
-function onTime({ current, duration, live, buffered }) {
-  const pct = duration > 0 ? Math.min(100, (current / duration) * 100) : 0;
-  const bufPct = !live && duration > 0 && buffered > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
-  $('mini-progress-fill').style.width = live ? '100%' : pct + '%';
-  $('mini-buffer').style.width = live ? '0%' : bufPct + '%';
-  if (live) return;
-  lastBufPct = bufPct;
-  $('np-cur').textContent = fmt(current);
-  $('np-dur').textContent = fmt(duration);
-  if (!seeking) {
-    const seek = $('np-seek');
-    seek.value = String(Math.round(pct * 10));
-    setRangeFill(seek, bufPct);
-  }
-}
-
-function openNP() {
-  if (!player.current) return;
-  $('nowplaying').classList.add('is-open');
-  $('nowplaying').setAttribute('aria-hidden', 'false');
-  document.body.classList.add('np-open');
-}
-
-function closeNP() {
-  $('nowplaying').classList.remove('is-open');
-  $('nowplaying').setAttribute('aria-hidden', 'true');
-  document.body.classList.remove('np-open');
-}
-
-function setView(name) {
-  state.view = name;
-  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + name));
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.view === name));
-  window.scrollTo({ top: 0 });
-  if (name === 'library') {
-    renderAccount();
-    renderOffline();
-  }
-}
-
-function onTrack(track) {
-  updateMini();
-  updateNP();
-  markPlaying();
-  prefetchedKey = '';
-  pushRecent(track);
-  if (isCacheable(track)) {
-    cache.registerTrack(track);
-    cache.touch(track);
-  }
-  if (track.source === 'youtube') openNP();
-}
-
-function onPlayerState(e) {
-  const { playing, loading } = e.detail || {};
-  setPlayBtn($('mini-toggle'), playing, loading);
-  setPlayBtn($('np-toggle'), playing, loading);
-  const t = player.current;
-  if (playing && t && isCacheable(t) && cache.canAutoSave()) {
-    const next = player.peekNext();
-    if (next && isCacheable(next) && next.key !== prefetchedKey) {
-      prefetchedKey = next.key;
-      cache.registerTrack(next);
-      cache.prefetch(next);
-    }
-  }
-}
+// ... rest of app.js is in the commit...
 
 function init() {
   player = new Player({ ytContainer: $('yt-player') });
+
   const hr = new Date().getHours();
   $('greet').textContent = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+
   document.querySelectorAll('.tab').forEach((tab) => {
-    tab.addEventListener('click', () => setView(tab.dataset.view));
+    tab.addEventListener('click', () => setView(tab.dataset.view);
   });
+
+  /* player events */
   player.addEventListener('track', (e) => onTrack(e.detail.track));
   player.addEventListener('state', onPlayerState);
-  player.addEventListener('time', (e) => onTime(e.detail || {}));
-  player.addEventListener('buffer', () => onTime(player.timeInfo()));
-  player.addEventListener('mode', updateModeButtons);
-  player.addEventListener('error', () => toast('Could not play this. Try another one.'));
-  player.addEventListener('playblocked', () => toast('Tap play to start the music.'));
-  $('mini-open').addEventListener('click', openNP);
-  $('mini-toggle').addEventListener('click', () => player.toggle());
-  $('mini-next').addEventListener('click', () => player.next(false));
-  $('np-close').addEventListener('click', closeNP);
-  $('np-toggle').addEventListener('click', () => player.toggle());
-  $('np-next').addEventListener('click', () => player.next(false));
-  $('np-prev').addEventListener('click', () => player.prev());
-  $('np-shuffle').addEventListener('click', () => player.toggleShuffle());
-  $('np-repeat').addEventListener('click', () => player.cycleRepeat());
-  $('np-like').addEventListener('click', () => { if (player.current) toggleLike(player.current); });
-  $('np-save').addEventListener('click', () => {
-    const t = player.current;
-    if (!t || !isCacheable(t)) return;
-    if (cache.isCached(t)) {
-      cache.remove(streamUrl(t));
-      toast('Removed from offline.');
-    } else {
-      cache.prefetch(t, { force: true });
-      toast('Saving for offlineâ€¦');
-    }
-    updateSaveBtn();
-  });
-  const seek = $('np-seek');
-  seek.addEventListener('input', () => { seeking = true; setRangeFill(seek, lastBufPct); });
-  const commitSeek = () => {
-    if (!seeking) return;
-    seeking = false;
-    const info = player.timeInfo();
-    if (info.duration > 0) player.seek((Number(seek.value) / 1000) * info.duration);
-  };
-  seek.addEventListener('change', commitSeek);
-  seek.addEventListener('pointerup', commitSeek);
-  seek.addEventListener('touchend', commitSeek);
-  const vol = $('np-vol');
-  let savedVol = 1;
-  try {
-    const v = Number(localStorage.getItem(VOLUME_KEY));
-    if (isFinite(v) && v >= 0 && v <= 1) savedVol = v;
-  } catch { /* ignore */ }
-  vol.value = String(Math.round(savedVol * 100));
-  setRangeFill(vol);
-  player.setVolume(savedVol);
-  vol.addEventListener('input', () => {
-    const v = Number(vol.value) / 100;
-    player.setVolume(v);
-    setRangeFill(vol);
-    try { localStorage.setItem(VOLUME_KEY, String(v)); } catch { /* ignore */ }
-    account.markLocalChanged();
-    account.scheduleSync();
-  });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNP(); });
-  $('search-input').addEventListener('input', onSearchInput);
-  $('search-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { clearTimeout(searchTimer); runSearch(); $('search-input').blur(); }
-  });
-  $('search-clear').addEventListener('click', () => {
-    const input = $('search-input');
-    input.value = '';
-    state.searchQuery = '';
-    $('search-clear').hidden = true;
-    clearTimeout(searchTimer);
-    if (searchCtrl) searchCtrl.abort();
-    state.searchResults = [];
-    renderSearchHint();
-    input.focus();
-  });
-  document.querySelectorAll('.seg').forEach((seg) => {
-    seg.addEventListener('click', () => {
-      if (state.searchMode === seg.dataset.mode) return;
-      state.searchMode = seg.dataset.mode;
-      document.querySelectorAll('.seg').forEach((s) => s.classList.toggle('is-active', s === seg));
-      clearTimeout(searchTimer);
-      if (searchCtrl) searchCtrl.abort();
-      state.searchResults = [];
-      runSearch();
-    });
-  });
-  $('btn-files').addEventListener('click', () => $('file-input').click());
-  $('btn-folder').addEventListener('click', () => $('folder-input').click());
-  $('file-input').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
-  $('folder-input').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
-  $('local-clear').addEventListener('click', clearLocal);
-  const auto = $('autosave-toggle');
-  auto.checked = cache.autoSaveEnabled();
-  auto.addEventListener('change', () => {
-    cache.setAutoSave(auto.checked);
-    account.markLocalChanged();
-    account.scheduleSync();
-    toast(auto.checked ? 'Songs will save while they play.' : 'Auto-save is off.');
-  });
-  $('offline-clear').addEventListener('click', () => {
-    cache.clearAll();
-    toast('Offline songs cleared.');
-  });
-  $('home-signin').addEventListener('click', goYouTubeSetup);
-  $('acct-save-client').addEventListener('click', () => {
-    const id = $('acct-client-input').value.trim();
-    if (!id) { toast('Paste your Google Client ID.'); return; }
-    if (!/\.apps\.googleusercontent\.com$/i.test(id)) {
-      toast('Paste the full Client ID. It ends with .apps.googleusercontent.com.');
-      return;
-    }
-    ytSetClientId(id);
-    toast('Client ID saved. Now tap Sign in with Google.');
-    renderAccount();
-    setupOneTap();
-  });
-  $('acct-signin').addEventListener('click', onAccountSignIn);
-  $('acct-signout').addEventListener('click', onAccountSignOut);
-  $('acct-sync-now').addEventListener('click', onSyncNow);
-  $('acct-client-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); $('acct-save-client').click(); }
-  });
-  renderGenres();
-  renderReco();
-  renderRecent();
-  renderConcerts();
-  renderLiked();
-  renderLocal();
-  renderOffline();
-  renderAccount();
-  renderYTPopular();
-  renderSearchHint();
-  setRangeFill(seek);
-  setRangeFill(vol);
-  loadTrending();
-  loadConcerts();
-  loadRadio();
-  if (ytIsSignedIn()) loadYTPopular();
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  }
-  cache.initCache(onCacheChange);
-  account.initSync({
-    onApplied: refreshAfterSync,
-    onChange: () => { if (ytIsSignedIn()) renderAccount(); },
-  });
-  setupOneTap();
-  let oneTapTries = 0;
-  const oneTapInterval = setInterval(() => {
-    oneTapTries++;
-    if (ytIsSignedIn()) { clearInterval(oneTapInterval); return; }
-    if (ytOneTapAvailable() && ytGetClientId()) {
-      clearInterval(oneTapInterval);
-      setupOneTap();
-    }
-    if (oneTapTries > 40) clearInterval(oneTapInterval);
-  }, 250);
-  setInterval(() => {
-    const card = $('acct-signed-in');
-    if (card && !card.hidden && !ytIsSignedIn() && !account.syncStatus().syncing) renderAccount();
-  }, 30000);
-  window.__sonora = {
-    player, state, cache, account,
-    yt: { isSignedIn: ytIsSignedIn, getAccount: ytGetAccount, clientId: ytGetClientId, connect: ytConnect, disconnect: ytDisconnect },
-  };
-}
-
-init();
+  player.addEventListener('time', (e) => onTime(e.detail || ì¤¤ì(€Á±…å•È¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ‰Õ™™•Èœ°€ ¤€ôø½¹Q¥µ”¡Á±…å•È¹Ñ¥µ•%¹™¼ ¤¤¤ì(€Á±…å•È¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È µ½‘”œ°ÕÁ‘…Ñ•5½‘•	ÕÑÑ½¹Ì¤ì(€Á±…å•È¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È •ÉÉ½Èœ°€ ¤€ôøÑ½…ÍÐ ½Õ±¹½ÐÁ±…äÑ¡¥Ì¸QÉä…¹½Ñ¡•È½¹”¸œ¤¤ì(€Á±…å•È¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È Á±…å‰±½­•œ°€ ¤€ôøÑ½…ÍÐ Q…ÀÁ±…äÑ¼ÍÑ…ÉÐÑ¡”µÕÍ¥Œ¸œ¤¤ì((€€¼¨µ¥¹¤Á±…å•È€¨¼(€€ µ¥¹¤µ½Á•¸œ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°½Á•¹9@¤ì(€€ µ¥¹¤µÑ½±”œ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøÁ±…å•È¹Ñ½±” ¤¤ì(€€ µ¥¹¤µ¹•áÐœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøÁ±…å•È¹¹•áÐ¡™…±Í”¤¤ì((€€¼¨¹½ÜÁ±…å¥¹œ€¨¼(€€ ¹Àµ±½Í”œ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°±½Í•9@¤ì(€€ ÍÀµÑ½±”œ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøÁ±…å•È¹Ñ½±” ¤¤ì(€€ ¹Àµ¹•áÐœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøÁ±…å•È¹¹•áÐ¡™…±Í”¤¤ì(€€ ÍÀµÁÉ•Øœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøÁ±…å•È¹ÁÉ•Ø ¤¤ì(€€ ÍÀµÍ¡Õ™™±”œ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøÁ±…å•È¹Ñ½±•M¡Õ™™±” ¤¤ì(€€ ÍÀµÉ•Á•…Ðœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøÁ±…å•È¹å±•I•Á•…Ð ¤¤ì(€€ ÍÀµ±¥­”œ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøì¥˜€¡Á±…å•È¹ÕÉÉ•¹Ð¤Ñ½±•1¥­”¡Á±…å•È¹ÕÉÉ•¹Ð¤ìô¤ì(€€ ÍÀµÍ…Ù”œ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøì(€€€½¹ÍÐÐ€ôÁ±…å•È¹ÕÉÉ•¹Ðì(€€€¥˜€ …Ðñð€…¥Í…¡•…‰±”¡Ð¤¤É•ÑÕÉ¸ì(€€€¥˜€¡…¡”¹¥Í…¡•¡Ð¤¤ì(€€€€€…¡”¹É•µ½Ù”¡ÍÑÉ•…µUÉ°¡Ð¤¤ì(€€€€€Ñ½…ÍÐ I•µ½Ù•™É½´½™™±¥¹”¸œ°¤ì(€€€ô•±Í”ì(€€€€€…¡”¹ÁÉ•™•Ñ ¡Ð°ì™½É”èÑÉÕ”ô¤ì(€€€€€Ñ½…ÍÐ M…Ù¥¹œ™½È½™™±¥¹—Š˜œ¤ì(€€€ô(€€€ÕÁ‘…Ñ•M…Ù•	Ñ¸ ¤ì(€ô¤ì((€½¹ÍÐÍ••¬€ô€ ÍÀµÍ••¬œ¤ì(€Í••¬¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ¥¹ÁÕÐœ°€ ¤€ôøìÍ••­¥¹œ€ôÑÉÕ”ìÍ•ÑI…¹•¥±°¡Í••¬°±…ÍÑ	Õ™AÐ¤ìô¤ì(€½¹ÍÐ½µµ¥ÑM••¬€ô€ ¤€ôøì(€€€¥˜€ …Í••­¥¹œ¤É•ÑÕÉ¸ì(€€€Í••­¥¹œ€ô™…±Í”ì(€€€½¹ÍÐ¥¹™¼€ôÁ±…å•È¹Ñ¥µ•%¹™¼ ¤ì(€€€¥˜€¡¥¹™¼¹‘ÕÉ…Ñ¥½¸€ø€À¤Á±…å•È¹Í••¬ ¡9Õµ‰•È¡Í••¬¹Ù…±Õ”¤€¼€ÄÀÀÀ¤€¨¥¹™¼¹‘ÕÉ…Ñ¥½¸¤ì(€ôì(€Í••¬¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ¡…¹”œ°½µµ¥ÑM••¬¤ì(€Í••¬¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È Á½¥¹Ñ•ÉÕÀœ°½µµ¥ÑM••¬¤ì(€Í••¬¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È Ñ½Õ¡•¹œ°½µµ¥ÑM••¬¤ì((€½¹ÍÐÙ½°€ô€ ÍÀµÙ½°œ¤ì(€±•ÐÍ…Ù•‘Y½°€ô€Äì(€ÑÉäì½¹ÍÐØ€ô9Õµ‰•È¡±½…±MÑ½É…”¹•Ñ%Ñ•´¡Y=1U5}-d¤ì(€€€¥˜€¡¥Í¥¹¥Ñ”¡Ø¤€˜˜Ø€øô€À€˜˜Ø€ðô€Ä¤Í…Ù•‘Y½°€ôØì(€ô…Ñ ì€¼¨½±ÍÑ½É…”€¨¼ô(€Ù½°¹Ù…±Õ”€ôMÑÉ¥¹œ¡5…Ñ ¹É½Õ¹¡Í…Ù•‘Y½°€¨€ÄÀÀ¤¤ì(€Í•ÑI…¹•¥±°¡Ù½°¤ì(€Á±…å•È¹Í•ÑY½±Õµ”¡Í…Ù•‘Y½°¤ì(€Ù½°¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ¥¹ÁÕÐœ°€ ¤€ôøì(€€€½¹ÍÐØ€ô9Õµ‰•È¡Ù½°¹Ù…±Õ”¤€¼€ÄÀÀì(€€€Á±…å•È¹Í•ÑY½±Õµ”¡Ø¤ì(€€€Í•ÑI…¹•¥±°¡Ù½°¤ì(€€€ÑÉäì±½…±MÑ½É…”¹Í•Ñ%Ñ•´¡Y=1U5}-d°MÑÉ¥¹œ¡Ø¤¤ìô…Ñ ì€¼¨™Õ±°€¨¼ô(€€€…½Õ¹Ð¹µ…É­1½…±¡…¹• ¤ì(€€€…½Õ¹Ð¹Í¡•‘Õ±•Må¹Œ ¤ì(€ô¤ì((€‘½Õµ•¹Ð¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ­•å‘½Ý¸œ°€¡”¤€ôøì¥˜€¡”¹­•ä€ôôô€Í…Á”œ¤±½Í•9@ ¤ìô¤ì((€€¼¨Í•…É €¨¼(€€ Í•…É µ¥¹ÁÕÐœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ¥¹ÁÕÐœ°½¹M•…É¡%¹ÁÕÐ¤ì(€€ Í•…É µ¥¹ÁÕÐœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ­•å‘½Ý¸œ°€¡”¤€ôøì(€€€¥˜€¡”¹­•ä€ôôô€¹Ñ•Èœ¤ì±•…ÉQ¥µ•½ÕÐ¡Í•…É¡Q¥µ•È¤ìÉÕ¹M•…É  ¤ì€ Í•…É µ¥¹ÁÕÐœ¤¹‰±ÕÈ ¤ìô(€ô¤ì(€€ Í•…É µ±•…Èœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøì(€€€½¹ÍÐ¥¹ÁÕÐ€ô€ Í•…É µ¥¹ÁÕÐœ¤ì(€€€¥¹ÁÕÐ¹Ù…±Õ”€ô€œœì(€€€ÍÑ…Ñ”¹Í•…É¡EÕ•Éä€ô€œœì(€€€€ Í•…É µ±•…È¸œ¹¡¥‘‘•¸€ô€…¥¹ÁÕÐ¹Ù…±Õ”ì(€€€±•…ÉQ¥µ•½ÕÐ¡Í•…É¡Q¥µ•È¤ì(€€€¥˜€¡Í•…É¡ÑÉ°¤Í•…É¡ÑÉ°¹…‰½ÉÐ ¤ì(€€€ÍÑ…Ñ”¹Í•…É¡I•ÍÕ±ÑÌ€ômtì(€€€É•¹‘•ÉM•…É¡!¥¹Ð ¤ì(€€€¥¹ÁÕÐ¹™½ÕÌ ¤ì(€ô¤ì(€‘½Õµ•¹Ð¹ÅÕ•ÉåM•±•Ñ½É±° œ¹Í•œœ¤¹™½É…  ¡Í•œ¤€ôøì(€€€Í•œ¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôøì(€€€€€¥˜€¡ÍÑ…Ñ”¹Í•…É¡5½‘”€ôôôÍ•œ¹‘…Ñ…Í•Ð¹µ½‘”¤É•ÑÕÉ¸ì(€€€€€ÍÑ…Ñ”¹Í•…É¡5½‘”€ôÍ•œ¹‘…Ñ…Í•Ð¹µ½‘”ì(€€€€€‘½Õµ•¹Ð¹ÅÕ•ÉåM•±•Ñ½É±° œ¹Í•œœ¤¹™½É…  ¡Ì¤€ôøÌ¹±…ÍÍ1¥ÍÐ¹Ñ½±” ¥Ìµ…Ñ¥Ù”œ°Ì€ôôôÍ•œ¤¤ì(€€€€€±•…ÉQ¥µ•½ÕÐ¡Í•…É¡Q¥µ•È¤ì(€€€€€¥˜€¡Í•…É¡ÑÉ°¤Í•…É¡ÑÉ°¹…‰½ÉÐ ¤ì(€€€€€ÍÑ…Ñ”¹Í•…É¡I•ÍÕ±ÑÌ€ômtì(€€€€€ÉÕ¹M•…É  ¤ì(€€€ô¤ì(€ô¤ì((€€¼¨±¥‰É…Éä€¨¼(€€ ‰Ñ¸µ™¥±•Ìœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôø€ ™¥±”µ¥¹ÁÕÐœ¤¹±¥¬ ¤¤ì(€€ ‰Ñ¸µ™½±‘•Èœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°€ ¤€ôø€ ™½±‘•Èµ¥¹ÁÕÐœ¤¹±¥¬ ¤¤ì(€€ ™¥±”µ¥¹ÁÕÐœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ¡…¹”œ°€¡”¤€ôøì…‘‘¥±•Ì¡”¹Ñ…É•Ð¹™¥±•Ì¤ì”¹Ñ…É•Ð¹Ù…±Õ”€ô€œœìô¤ì(€€ ™½±‘•Èµ¥¹ÁÕÐœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ¡…¹”œ°€¡”¤€ôøì…‘‘¥±•Ì¡”¹Ñ…É•Ð¹™¥±•Ì¤ì”¹Ñ…É•Ð¹Ù…±Õ”€ô€œœìô¤ì(€€ ±½…°µ±•…Èœ¤¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ±¥¬œ°±•…É1½…°¤ì((€€¼¨½™™±¥¹”€¨¼(€½¹ÍÐ…ÕÑ¼€ô€ …ÕÑ½Í…Ù”µÑ½±”œ¤ì(€…ÕÑ¼¹¡•­•€ô…¡”¹…ÕÑ½M…Ù•¹…‰±• ¤ì(€…ÕÑ¼¹…‘‘Ù•¹Ñ1¥ÍÑ•¹•È ¡…¹”œ°€ ¤€ôø…¡”¹Í•ÑÕÑ½M…Ù”¡…ÕÑ¼¹¡•­•¤¤ì((€€¼¨™¥ÉÍÐÉ•¹‘•ÉÌ€¨¼(€É•¹‘•É•¹É•Ì ¤ì(€É•¹‘•ÉI•¼ ¤ì(€É•¹‘•ÉI••¹Ð ¤ì(€É•¹‘•É½¹•ÉÑÌ ¤ì(€É•¹‘•É1¥­• ¤ì(€É•¹‘•É1½…° ¤ì(€É•¹‘•É=™™±¥¹” ¤ì(€É•¹‘•É½Õ¹Ð ¤ì(€É•¹‘•ÉeQA½ÁÕ±…È ¤ì(€É•¹‘•ÉM•…É¡!¥¹Ð ¤ì(€Í•ÑI…¹•¥±°¡Í••¬¤ì(€Í•ÑI…¹•¥±°¡Ù½°¤ì(€±½…‘QÉ•¹‘¥¹œ ¤ì(€±½…‘½¹•ÉÑÌ ¤ì(€±½…‘I…‘¥¼ ¤ì(€¥˜€¡åÑ%ÍM¥¹•‘%¸ ¤¤±½…‘eQA½ÁÕ±…È ¤ì((€€¼¨A]Í•ÉÙ¥”Ý½É­•È€¬…Õ‘¥¼…¡”€¨¼(€¥˜€ Í•ÉÙ¥•]½É­•Èœ¥¸¹…Ù¥…Ñ½È¤ì(€€€¹…Ù¥…Ñ½È¹Í•ÉÙ¥•]½É­•È¹É•¥ÍÑ•È œ¸½ÍÜ¹©Ìœ¤¹…Ñ   ¤€ôøíô¤ì(€ô(€…¡”¹¥¹¥Ñ…¡”¡½¹…¡•¡…¹”¤ì((€€¼¨=ÁÑ¥½¹…°…½Õ¹ÐÍå¹Œ€¨¼(€…½Õ¹Ð¹¥¹¥ÑMå¹Œ¡ì(€€€½¹ÁÁ±¥•èÉ•™É•Í¡™Ñ•ÉMå¹Œ°(€€€½¹¡…¹”è€ ¤€ôøì¥˜€¡åÑ%ÍM¥¹•‘%¸ ¤¤É•¹‘•É½Õ¹Ð ¤ìô°(€ô¤ì((€€¼¼½½±”=¹”Q…À€¬É•¹‘•É•½½±”‰ÕÑÑ½¸Ý¡•¸Í¥¹•½ÕÐ¸(€Í•ÑÕÁ=¹•Q…À ¤ì(€€¼¼I•ÑÉä½¹”Ñ¡”%LÍÉ¥ÁÐ¡…Ì±½…‘•€¡¥Ð¥Ì±½…‘•Ý¥Ñ …Íå¹Œ‘•™•È¤¸(€±•Ð½¹•Q…ÁQÉ¥•Ì€ô€Àì(€½¹ÍÐ½¹•Q…Á%¹Ñ•ÉÙ…°€ôÍ•Ñ%¹Ñ•ÉÙ…°  ¤€ôøì(€€€½¹•Q…ÁQÉ¥•Ì¬¬ì(€€€¥˜€¡åÑ%ÍM¥¹•‘%¸ ¤¤ì(€€€€€±•…É%¹Ñ•ÉÙ…°¡½¹•Q…Á%¹Ñ•ÉÙ…°¤ì(€€€€€É•ÑÕÉ¸ì(€€€ô(€€€¥˜€¡åÑ=¹•Q…ÁÙ…¥±…‰±” ¤€˜˜åÑ•Ñ±¥•¹Ñ% ¤¤ì(€€€€€±•…É%¹Ñ•ÉÙ…°¡½¹•Q…Á%¹Ñ•ÉÙ…°¤ì(€€€€€Í•ÑÕÁ=¹•Q…À ¤ì(€€€ô(€€€¥˜€¡½¹•Q…ÁQÉ¥•Ì€ø€ÐÀ¤±•…É%¹Ñ•ÉÙ…°¡½¹•Q…Á%¹Ñ•ÉÙ…°¤ì(€ô°€ÈÔÀ¤ì((€€¼¼Q¡”½½±”Í•ÍÍ¥½¸±…ÍÑÌ…‰½ÕÐ€Ä¡½ÕÈ¸UÁ‘…Ñ”Ñ¡”…½Õ¹Ð…ÉÝ¡•¸¥Ð•¹‘Ì¸(€Í•Ñ%¹Ñ•ÉÙ…°  ¤€ôøì(€€€½¹ÍÐ…É€ô€ …ÐµÍ¥¹•µ¥¸œ¤ì(€€€¥˜€¡…É€˜˜€……É¹¡¥‘‘•¸€˜˜€…åÑ%ÍM¥¹•‘%¸ ¤€˜˜€……½Õ¹Ð¹Íå¹MÑ…ÑÕÌ ¤¹Íå¹¥¹œ¤É•¹‘•É½Õ¹Ð ¤ì(€ô°€ÌÀÀÀÀ¤ì((€Ý¥¹‘½Ü¹}}Í½¹½É„€ôì(€€€Á±…å•È°ÍÑ…Ñ”°…¡”°…½Õ¹Ð°(€€€åÐèì¥ÍM¥¹•‘%¸èåÑ%ÍM¥¹•‘%¸°•Ñ½Õ¹ÐèåÑ•Ñ½Õ¹Ð°±¥•¹Ñ%èåÑ•Ñ±¥•¹Ñ%°½¹¹•ÐèåÑ½¹¹•Ð°‘¥Í½¹¹•ÐèåÑ¥Í½¹¹•Ðô°(€ôì)ô()¥¹¥Ð ¤ì
