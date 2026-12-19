@@ -1,7 +1,13 @@
-/* Sonora — audio engine. */
+/* Android's music — audio engine.
+   - One HTMLAudioElement for songs and radio.
+   - The official YouTube IFrame player for YouTube tracks.
+   - Queue, shuffle/repeat, buffering info, and lock-screen controls (Media Session).
+*/
 import { streamUrl, isCacheable } from './api.js';
 import { YouTubeEngine } from './ytplayer.js';
 
+
+/** The URL to give to the audio element for a track. */
 export function sourceFor(track) {
   return streamUrl(track);
 }
@@ -14,10 +20,10 @@ export class Player extends EventTarget {
     this.queue = [];
     this.index = -1;
     this.shuffle = false;
-    this.repeat = 'off';
-    this._nextIndex = -1;
+    this.repeat = 'off'; // 'off' | 'all' | 'one'
+    this._nextIndex = -1; // planned next track, so prefetch and playback use the same song
     this.loading = false;
-    this.mode = 'audio';
+    this.mode = 'audio'; // 'audio' | 'youtube'
     this._ytPlaying = false;
     this._ytTicker = 0;
     this.yt = null;
@@ -43,6 +49,8 @@ export class Player extends EventTarget {
     if (this.mode === 'youtube') return this._ytPlaying;
     return !this.audio.paused && !this.audio.ended;
   }
+
+  /* ---------- public controls ---------- */
 
   playList(tracks, index = 0) {
     if (!tracks || !tracks.length) return;
@@ -107,7 +115,7 @@ export class Player extends EventTarget {
     } else {
       i = this.index + 1;
       if (i >= this.queue.length) {
-        if (auto && this.repeat !== 'all') return;
+        if (auto && this.repeat !== 'all') return; // stop at the end of the queue
         i = 0;
       }
     }
@@ -152,16 +160,17 @@ export class Player extends EventTarget {
 
   toggleShuffle() {
     this.shuffle = !this.shuffle;
-    this._nextIndex = -1;
+    this._nextIndex = -1; // pick a new next track in the new mode
     this.emit('mode', { shuffle: this.shuffle, repeat: this.repeat });
   }
 
   cycleRepeat() {
     this.repeat = this.repeat === 'off' ? 'all' : this.repeat === 'all' ? 'one' : 'off';
-    this._nextIndex = -1;
+    this._nextIndex = -1; // the old plan may not fit the new repeat mode
     this.emit('mode', { shuffle: this.shuffle, repeat: this.repeat });
   }
 
+  /** The track that will play after the current one, if it is known. */
   peekNext() {
     if (!this.queue.length) return null;
     if (this.repeat === 'one') return null;
@@ -177,7 +186,7 @@ export class Player extends EventTarget {
       if (i >= this.queue.length) i = this.repeat === 'all' ? 0 : -1;
     }
     if (i < 0 || i === this.index) return null;
-    this._nextIndex = i;
+    this._nextIndex = i; // next() will use this same track
     return this.queue[i] || null;
   }
 
@@ -196,6 +205,8 @@ export class Player extends EventTarget {
     if (!isFinite(duration) || duration < 0) duration = 0;
     return { current: a.currentTime || 0, duration: live ? 0 : duration, live, buffered: this._bufferEnd() };
   }
+
+  /* ---------- internals ---------- */
 
   _bufferEnd() {
     const a = this.audio;
@@ -256,11 +267,12 @@ export class Player extends EventTarget {
     this._ytPlaying = false;
     this._stopYTTicker();
     if (this.yt) this.yt.stop();
+    // CORS mode lets the service worker read Range headers and cache the audio.
     if (isCacheable(t)) this.audio.crossOrigin = 'anonymous';
     else this.audio.removeAttribute('crossorigin');
     this.audio.src = streamUrl(t);
     this.emit('track', { track: t });
-    this.emit('state', { playing: false, loading: true });
+    this.emit('state', { playing: false, loading: false });
     this._emitBuffer();
     this._updateMediaSession();
     if (autoplay) this.play();
@@ -269,23 +281,23 @@ export class Player extends EventTarget {
   _onYTState(state) {
     const t = this.current;
     if (!t || t.source !== 'youtube') return;
-    if (state === 1) {
+    if (state === 1) { // playing
       this._ytPlaying = true;
       this.loading = false;
       this._startYTTicker();
       this.emit('state', { playing: true, loading: false });
       this.emit('time', this.timeInfo());
       this._setMediaState('playing');
-    } else if (state === 2) {
+    } else if (state === 2) { // paused
       this._ytPlaying = false;
       this.loading = false;
       this._stopYTTicker();
       this.emit('state', { playing: false, loading: false });
       this._setMediaState('paused');
-    } else if (state === 3) {
+    } else if (state === 3) { // buffering
       this.loading = true;
       this.emit('state', { playing: this._ytPlaying, loading: true });
-    } else if (state === 0) {
+    } else if (state === 0) { // ended
       this._ytPlaying = false;
       this._stopYTTicker();
       if (this.repeat === 'one') {
@@ -294,7 +306,7 @@ export class Player extends EventTarget {
       }
       this.emit('state', { playing: false, loading: false });
       this.next(true);
-    } else if (state === 5) {
+    } else if (state === 5) { // cued
       this.loading = false;
       this._ytPlaying = false;
       this.emit('state', { playing: false, loading: false });
@@ -328,37 +340,44 @@ export class Player extends EventTarget {
 
   _bindAudio() {
     const a = this.audio;
+
     a.addEventListener('playing', () => {
       if (this.mode !== 'audio') return;
       this.loading = false;
       this.emit('state', { playing: true, loading: false });
       this._setMediaState('playing');
     });
+
     a.addEventListener('play', () => {
       if (this.mode !== 'audio') return;
       this.emit('state', { playing: true, loading: this.loading });
     });
+
     a.addEventListener('pause', () => {
       if (this.mode !== 'audio') return;
       this.loading = false;
       this.emit('state', { playing: false, loading: false });
       this._setMediaState('paused');
     });
+
     a.addEventListener('waiting', () => {
       if (this.mode !== 'audio') return;
       this.loading = true;
       this.emit('state', { playing: true, loading: true });
     });
+
     a.addEventListener('stalled', () => {
       if (this.mode !== 'audio') return;
       this.loading = true;
       this.emit('state', { playing: true, loading: true });
     });
+
     a.addEventListener('canplay', () => {
       if (this.mode !== 'audio') return;
       this.loading = false;
       this.emit('state', { playing: !a.paused, loading: false });
     });
+
     a.addEventListener('timeupdate', () => {
       if (this.mode !== 'audio') return;
       this.emit('time', this.timeInfo());
@@ -375,6 +394,7 @@ export class Player extends EventTarget {
       if (this.mode !== 'audio') return;
       this.emit('time', this.timeInfo());
     });
+
     a.addEventListener('ended', () => {
       if (this.mode !== 'audio') return;
       if (this.repeat === 'one') {
@@ -384,12 +404,13 @@ export class Player extends EventTarget {
       }
       this.next(true);
     });
+
     a.addEventListener('error', () => {
       if (this.mode !== 'audio') return;
       if (!this.current || !a.getAttribute('src')) return;
       this.loading = false;
       this.emit('state', { playing: false, loading: false });
-      this.emit('error', { track: this.current });
+      this.emit('error', { track: t });
     });
   }
 
@@ -417,10 +438,10 @@ export class Player extends EventTarget {
     const t = this.current;
     if (!t) return;
     const artwork = t.artwork ? [{ src: t.artwork, sizes: '480x480', type: 'image/jpeg' }] : [];
-    const album = t.source === 'radio' ? 'Sonora Radio'
+    const album = t.source === 'radio' ? "Android's music Radio"
       : t.source === 'youtube' ? 'YouTube'
         : t.source === 'archive' ? (t.album || 'Internet Archive')
-          : 'Sonora';
+          : "Android's music";
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: t.title,
