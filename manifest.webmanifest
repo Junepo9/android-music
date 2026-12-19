@@ -1,1 +1,17 @@
-PLACEHOLDER
+{
+  "name": "Android's music — Free Music",
+  "short_name": "Android's music",
+  "description": "Free music: popular songs, live shows from the Internet Archive, YouTube Music with optional Google sign-in, radio, and your own files. Songs save for offline play.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07070c",
+  "theme_color": "#07070c",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
