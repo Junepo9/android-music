@@ -272,7 +272,7 @@ export class Player extends EventTarget {
     else this.audio.removeAttribute('crossorigin');
     this.audio.src = streamUrl(t);
     this.emit('track', { track: t });
-    this.emit('state', { playing: false, loading: false });
+    this.emit('state', { playing: false, loading: true });
     this._emitBuffer();
     this._updateMediaSession();
     if (autoplay) this.play();
@@ -410,7 +410,7 @@ export class Player extends EventTarget {
       if (!this.current || !a.getAttribute('src')) return;
       this.loading = false;
       this.emit('state', { playing: false, loading: false });
-      this.emit('error', { track: t });
+      this.emit('error', { track: this.current });
     });
   }
 
