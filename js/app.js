@@ -3,9 +3,9 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable,
-} from './api.js';
-import { Player } from './player.js';
-import * as cache from './cache.js';
+} from './api.js?v=2';
+import { Player } from './player.js?v=2';
+import * as cache from './cache.js?v=2';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -13,11 +13,11 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js';
-import * as account from './account.js';
+} from './youtube.js?v=2';
+import * as account from './account.js?v=2';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js';
+} from './dom.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 
