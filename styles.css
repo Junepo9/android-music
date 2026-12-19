@@ -722,11 +722,6 @@ body::after {
   background: radial-gradient(circle, rgba(191, 90, 242, .45), transparent 65%);
   animation-delay: -11s;
 }
-@keyframes fluidBlob {
-  0%   { transform: translate(0, 0) scale(1); }
-  50%  { transform: translate(6vw, 4vw) scale(1.12); }
-  100% { transform: translate(-4vw, 8vw) scale(.95); }
-}
 
 /* Glass base for panels */
 .hero-account, .chip, .searchbar, .segmented, .lib-card, .yt-card, .acct-setup,
