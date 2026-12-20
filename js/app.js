@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks,
-} from './api.js?v=10';
-import * as lyrics from './lyrics.js?v=10';
-import { Player } from './player.js?v=10';
-import * as cache from './cache.js?v=10';
+} from './api.js?v=11';
+import * as lyrics from './lyrics.js?v=11';
+import { Player } from './player.js?v=11';
+import * as cache from './cache.js?v=11';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -14,11 +14,11 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js?v=10';
-import * as account from './account.js?v=10';
+} from './youtube.js?v=11';
+import * as account from './account.js?v=11';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=10';
+} from './dom.js?v=11';
 
 const $ = (id) => document.getElementById(id);
 

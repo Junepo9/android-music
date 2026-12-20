@@ -3,9 +3,9 @@
    - The official YouTube IFrame player for YouTube tracks.
    - Queue, shuffle/repeat, buffering info, and lock-screen controls (Media Session).
 */
-import { streamUrl, isCacheable } from './api.js?v=10';
-import { offlineUrl } from './cache.js?v=10';
-import { YouTubeEngine } from './ytplayer.js?v=10';
+import { streamUrl, isCacheable } from './api.js?v=11';
+import { offlineUrl } from './cache.js?v=11';
+import { YouTubeEngine } from './ytplayer.js?v=11';
 
 
 /** The URL to give to the audio element for a track. */
@@ -29,6 +29,7 @@ export class Player extends EventTarget {
     this._ytTicker = 0;
     this._native = null; // AndroidMusic bridge (APK only)
     this._nativeKey = '';
+    this._nativeStateKey = '';
     this._nativeLast = 0;
     this.yt = null;
     if (ytContainer) {
@@ -38,8 +39,8 @@ export class Player extends EventTarget {
       });
     }
     this._bindAudio();
-    this._bindMediaSession();
     this._bindNativeMedia();
+    this._bindMediaSession();
   }
 
   emit(type, detail) {
@@ -403,6 +404,10 @@ export class Player extends EventTarget {
       this.emit('time', this.timeInfo());
       this._syncNative(false);
     });
+    a.addEventListener('seeked', () => {
+      if (this.mode !== 'audio') return;
+      this._syncNative(true);
+    });
     a.addEventListener('progress', () => {
       if (this.mode !== 'audio') return;
       this._emitBuffer();
@@ -436,6 +441,8 @@ export class Player extends EventTarget {
   }
 
   _bindMediaSession() {
+    // In the APK the native PlaybackService owns the system media session.
+    if (this._nativeMedia()) return;
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     try {
@@ -450,7 +457,7 @@ export class Player extends EventTarget {
   }
 
   _setMediaState(s) {
-    if ('mediaSession' in navigator) {
+    if (!this._nativeMedia() && 'mediaSession' in navigator) {
       try { navigator.mediaSession.playbackState = s; } catch { /* not critical */ }
     }
     this._syncNative(true);
@@ -466,29 +473,58 @@ export class Player extends EventTarget {
     window.__androidMedia = (msg) => this._onNativeMedia(msg);
   }
 
+  _nativeMedia() {
+    const b = this._native;
+    return !!(b && (typeof b.updatePlaybackState === 'function' || typeof b.updateMedia === 'function'));
+  }
+
   _syncNative(force = false) {
     const b = this._native;
     const t = this.current;
     if (!b || !t) return;
-    const playing = this.playing;
-    const key = t.key + '|' + (playing ? '1' : '0');
+    const playing = !!this.playing;
+    const info = this.timeInfo();
+    const duration = info.duration || t.duration || 0;
+    const position = info.current || 0;
+    const album = t.album || '';
+    const artist = t.live ? 'LIVE · ' + (t.artist || '') : (t.artist || '');
     const now = Date.now();
-    if (!force && key === this._nativeKey && now - this._nativeLast < 950) return;
+
+    if (typeof b.updateMetadata === 'function' && typeof b.updatePlaybackState === 'function') {
+      // Send album, title, artist and cover only when they change.
+      const metaKey = t.key + '|' + album + '|' + (t.artwork || '') + '|' + Math.round(duration);
+      if (force || metaKey !== this._nativeKey) {
+        this._nativeKey = metaKey;
+        try {
+          b.updateMetadata(t.title || '', artist, album, t.artwork || '', Math.round(duration * 1000));
+        } catch { /* ignore */ }
+      }
+      // Send play state + position: at once on a state change, else twice a second.
+      const stateKey = t.key + '|' + (playing ? '1' : '0');
+      if (force || stateKey !== this._nativeStateKey || now - this._nativeLast >= 500) {
+        this._nativeStateKey = stateKey;
+        this._nativeLast = now;
+        try {
+          b.updatePlaybackState(playing, Math.round(position * 1000), Math.round(duration * 1000));
+        } catch { /* ignore */ }
+      }
+      return;
+    }
+
+    // Older APK bridge: one JSON call with everything (values in seconds).
+    const key = t.key + '|' + (playing ? '1' : '0');
+    if (!force && key === this._nativeKey && now - this._nativeLast < 500) return;
     this._nativeKey = key;
     this._nativeLast = now;
-    const info = this.timeInfo();
-    const album = t.source === 'radio' ? "Android's music Radio"
-      : t.source === 'youtube' ? 'YouTube'
-        : t.album || "Android's music";
     const payload = {
       title: t.title || '',
-      artist: t.live ? 'LIVE · ' + (t.artist || '') : (t.artist || ''),
+      artist,
       album,
       artwork: t.artwork || '',
-      playing: !!playing,
+      playing,
       live: !!t.live,
-      duration: info.duration || t.duration || 0,
-      position: info.current || 0,
+      duration,
+      position,
     };
     try { b.updateMedia(JSON.stringify(payload)); } catch { /* ignore */ }
   }
@@ -504,14 +540,15 @@ export class Player extends EventTarget {
   }
 
   _updateMediaSession() {
+    if (this._nativeMedia()) return;
     if (!('mediaSession' in navigator)) return;
     const t = this.current;
     if (!t) return;
     const artwork = t.artwork ? [{ src: t.artwork, sizes: '480x480', type: 'image/jpeg' }] : [];
-    const album = t.source === 'radio' ? "Android's music Radio"
+    const album = t.album || (t.source === 'radio' ? "Android's music Radio"
       : t.source === 'youtube' ? 'YouTube'
-        : t.source === 'archive' ? (t.album || 'Internet Archive')
-          : "Android's music";
+        : t.source === 'archive' ? 'Internet Archive'
+          : "Android's music");
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: t.title,

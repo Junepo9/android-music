@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -26,16 +27,18 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * Media notification + system media session for the APK.
- * Shows album art, title, artist and prev/play-pause/next controls like the
- * phone's control panel. The WebView keeps playing the audio; this service
- * keeps the process alive while playing and sends button presses back to JS.
+ * Media card + system media session for the APK.
+ * The card is the system MediaStyle card, built from the MediaSession metadata
+ * and PlaybackState. That gives the phone's control panel and lock screen the
+ * album art, title, artist, album, play/pause state and seek bar.
+ * The WebView keeps playing the audio; this service keeps the process alive
+ * while playing and sends button presses back to JS.
  */
 public class PlaybackService extends Service {
     private static final String TAG = "AndroidMusic";
     private static final String CHANNEL_ID = "playback";
     private static final int NOTIF_ID = 4211;
-    private static final String DEFAULT_ALBUM = "Android's music";
+    private static final String DEFAULT_TITLE = "Android's music";
 
     public static final String ACTION_UPDATE = "com.junepo.androidmusic.action.UPDATE";
     public static final String ACTION_PREV = "com.junepo.androidmusic.action.PREV";
@@ -51,10 +54,12 @@ public class PlaybackService extends Service {
     private PowerManager.WakeLock wakeLock;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean foreground = false;
+    private boolean shown = false;
+    private String notifiedKey = "";
 
     private String title = "";
     private String artist = "";
-    private String album = DEFAULT_ALBUM;
+    private String album = "";
     private String artworkUrl = "";
     private boolean playing = false;
     private boolean live = false;
@@ -64,14 +69,18 @@ public class PlaybackService extends Service {
     private String artForUrl = "";
     private Thread artThread;
 
-    /** Send a new player state from the WebView. */
+    /** Send a new player state from the WebView. Missing keys keep their old value. */
     public static void update(Context ctx, JSONObject data) {
         try {
             Intent i = new Intent(ctx, PlaybackService.class);
             i.setAction(ACTION_UPDATE);
             i.putExtra("data", data.toString());
-            if (Build.VERSION.SDK_INT >= 26 && !running) ctx.startForegroundService(i);
-            else ctx.startService(i);
+            if (Build.VERSION.SDK_INT >= 26 && !running) {
+                i.putExtra("fgs", true);
+                ctx.startForegroundService(i);
+            } else {
+                ctx.startService(i);
+            }
         } catch (Exception e) {
             Log.w(TAG, "playback service start failed", e);
         }
@@ -94,6 +103,8 @@ public class PlaybackService extends Service {
         ensureChannel();
 
         session = new MediaSession(this, "AndroidMusic");
+        session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        session.setPlaybackToLocal(AudioManager.STREAM_MUSIC);
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { MainActivity.dispatchMediaAction("play", -1); }
             @Override public void onPause() { MainActivity.dispatchMediaAction("pause", -1); }
@@ -139,28 +150,54 @@ public class PlaybackService extends Service {
         if (ACTION_UPDATE.equals(action)) {
             parse(intent.getStringExtra("data"));
             ensureArt();
-            Notification n = buildNotification();
+            updateSession();
+
+            boolean forceFgs = intent.getBooleanExtra("fgs", false);
+            String key = buildNotifKey();
+            boolean dirty = !key.equals(notifiedKey) || !shown;
             try {
+                Notification n = buildNotification();
                 if (playing) {
                     if (!foreground) {
                         try {
                             startForeground(NOTIF_ID, n);
                             foreground = true;
+                            shown = true;
+                            notifiedKey = key;
                         } catch (Exception fe) {
                             // Background start limit (Android 12+): still show the card.
+                            Log.w(TAG, "startForeground failed", fe);
                             foreground = false;
-                            nm.notify(NOTIF_ID, n);
+                            if (dirty) {
+                                nm.notify(NOTIF_ID, n);
+                                shown = true;
+                                notifiedKey = key;
+                            }
                         }
-                    } else {
+                    } else if (dirty) {
                         nm.notify(NOTIF_ID, n);
+                        shown = true;
+                        notifiedKey = key;
                     }
                     if (wakeLock != null && !wakeLock.isHeld()) {
                         wakeLock.acquire(6 * 60 * 60 * 1000L);
                     }
                 } else {
                     // Paused: keep the card in the control panel, but let the foreground go.
-                    if (!foreground) startForeground(NOTIF_ID, n);
-                    nm.notify(NOTIF_ID, n);
+                    if (forceFgs && !foreground) {
+                        // A service started with startForegroundService must enter foreground.
+                        try {
+                            startForeground(NOTIF_ID, n);
+                            shown = true;
+                            notifiedKey = key;
+                        } catch (Exception fe) {
+                            Log.w(TAG, "startForeground failed", fe);
+                        }
+                    } else if (dirty) {
+                        nm.notify(NOTIF_ID, n);
+                        shown = true;
+                        notifiedKey = key;
+                    }
                     if (foreground) {
                         stopForeground(STOP_FOREGROUND_DETACH);
                         foreground = false;
@@ -170,7 +207,6 @@ public class PlaybackService extends Service {
             } catch (Exception e) {
                 Log.w(TAG, "notification update failed", e);
             }
-            updateSession();
         }
         return START_NOT_STICKY;
     }
@@ -200,24 +236,34 @@ public class PlaybackService extends Service {
     private void parse(String raw) {
         try {
             JSONObject o = new JSONObject(raw == null ? "{}" : raw);
-            title = o.optString("title", "");
-            artist = o.optString("artist", "");
-            String a = o.optString("album", DEFAULT_ALBUM);
-            album = a == null || a.isEmpty() ? DEFAULT_ALBUM : a;
-            String u = o.optString("artwork", "");
-            if (u != null && (u.startsWith("http://") || u.startsWith("https://"))) artworkUrl = u;
-            else artworkUrl = "";
-            playing = o.optBoolean("playing", false);
-            live = o.optBoolean("live", false);
-            durationMs = Math.max(0, Math.round(o.optDouble("duration", 0) * 1000));
-            positionMs = Math.max(0, Math.round(o.optDouble("position", 0) * 1000));
-            if (!artworkUrl.equals(artForUrl)) {
-                art = null;
-                artForUrl = "";
+            if (o.has("title")) title = clean(o.optString("title", ""));
+            if (o.has("artist")) artist = clean(o.optString("artist", ""));
+            if (o.has("album")) album = clean(o.optString("album", ""));
+            if (o.has("playing")) playing = o.optBoolean("playing", false);
+            if (o.has("live")) live = o.optBoolean("live", false);
+            if (o.has("duration")) durationMs = Math.max(0, Math.round(o.optDouble("duration", 0) * 1000));
+            if (o.has("position")) positionMs = Math.max(0, Math.round(o.optDouble("position", 0) * 1000));
+            if (o.has("artwork")) {
+                String u = o.optString("artwork", "");
+                String next = (u != null && (u.startsWith("http://") || u.startsWith("https://"))) ? u : "";
+                if (!next.equals(artworkUrl)) {
+                    artworkUrl = next;
+                    art = null;
+                    artForUrl = "";
+                }
             }
         } catch (Exception e) {
             Log.w(TAG, "bad media state", e);
         }
+    }
+
+    private static String clean(String s) {
+        return s == null ? "" : s.trim();
+    }
+
+    private String buildNotifKey() {
+        return title + "\u0001" + artist + "\u0001" + album + "\u0001"
+                + (playing ? "1" : "0") + "\u0001" + artworkUrl + "\u0001" + (art != null ? "1" : "0");
     }
 
     private void ensureChannel() {
@@ -235,10 +281,12 @@ public class PlaybackService extends Service {
         if (session == null) return;
         try {
             MediaMetadata.Builder mb = new MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, title.isEmpty() ? DEFAULT_ALBUM : title)
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title.isEmpty() ? DEFAULT_TITLE : title)
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-                    .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
                     .putLong(MediaMetadata.METADATA_KEY_DURATION, live ? 0 : durationMs);
+            if (!album.isEmpty()) {
+                mb.putString(MediaMetadata.METADATA_KEY_ALBUM, album);
+            }
             if (art != null) {
                 mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
                 mb.putBitmap(MediaMetadata.METADATA_KEY_ART, art);
@@ -252,9 +300,12 @@ public class PlaybackService extends Service {
                     | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                     | PlaybackState.ACTION_SEEK_TO;
             int state = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+            boolean known = !live && durationMs > 0;
+            long pos = known ? Math.min(positionMs, durationMs) : PlaybackState.PLAYBACK_POSITION_UNKNOWN;
             PlaybackState.Builder pb = new PlaybackState.Builder()
                     .setActions(actions)
-                    .setState(state, live ? PlaybackState.PLAYBACK_POSITION_UNKNOWN : positionMs, playing ? 1f : 0f);
+                    .setState(state, pos, playing ? 1f : 0f)
+                    .setBufferedPosition(pos);
             session.setPlaybackState(pb.build());
         } catch (Exception e) {
             Log.w(TAG, "session update failed", e);
@@ -265,12 +316,17 @@ public class PlaybackService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
+        String line = artist;
+        if (!album.isEmpty() && !album.equalsIgnoreCase(artist)) {
+            line = line.isEmpty() ? album : line + " \u00b7 " + album;
+        }
         b.setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle(title.isEmpty() ? DEFAULT_ALBUM : title)
-                .setContentText(artist)
+                .setContentTitle(title.isEmpty() ? DEFAULT_TITLE : title)
+                .setContentText(line)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setShowWhen(false)
+                .setOnlyAlertOnce(true)
                 .setOngoing(playing)
                 .setColor(0xFF0A84FF)
                 .setContentIntent(openAppIntent());
@@ -327,10 +383,13 @@ public class PlaybackService extends Service {
     }
 
     private void refreshNow() {
-        updateSession();
         if (nm == null || session == null) return;
+        updateSession();
         try {
-            if (!title.isEmpty()) nm.notify(NOTIF_ID, buildNotification());
+            if (title.isEmpty() && artist.isEmpty()) return;
+            nm.notify(NOTIF_ID, buildNotification());
+            shown = true;
+            notifiedKey = buildNotifKey();
         } catch (Exception ignored) { }
     }
 

@@ -106,6 +106,7 @@ function deezerTrack(t) {
     id: String(t.id),
     title: cleanText(t.title) || 'Untitled',
     artist: cleanText((t.artist && t.artist.name) || 'Unknown artist'),
+    album: cleanText(album.title) || '',
     artwork: art,
     duration: 30,
     preview: true,
@@ -155,6 +156,7 @@ function itunesEntry(entry) {
   const name = entry['im:name'] && entry['im:name'].label;
   const artist = entry['im:artist'] && entry['im:artist'].label;
   const idRaw = entry.id && entry.id.attributes && entry.id.attributes['im:id'];
+  const album = entry['im:collection'] && entry['im:collection']['im:name'] && entry['im:collection']['im:name'].label;
   const id = String(idRaw || url.split('/').pop() || url);
   const duration = Number(entry['im:duration'] && entry['im:duration'].label) || Number(enc.attributes['im:duration'] && enc.attributes['im:duration'].label) || 30000;
   return {
@@ -163,6 +165,7 @@ function itunesEntry(entry) {
     id,
     title: cleanText(name) || 'Untitled',
     artist: cleanText(artist) || 'Unknown artist',
+    album: cleanText(album) || '',
     artwork: itunesArtwork(entry['im:image']),
     duration: Math.round(duration / 1000) || 30,
     preview: true,

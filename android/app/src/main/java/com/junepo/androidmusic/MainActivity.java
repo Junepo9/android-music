@@ -383,6 +383,37 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** Track info for the media card. durationMs is in milliseconds. */
+        @JavascriptInterface
+        public void updateMetadata(final String title, final String artist, final String album,
+                                   final String artwork, final double durationMs) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("title", title == null ? "" : title);
+                o.put("artist", artist == null ? "" : artist);
+                o.put("album", album == null ? "" : album);
+                o.put("artwork", artwork == null ? "" : artwork);
+                o.put("duration", Math.max(0, durationMs) / 1000.0);
+                PlaybackService.update(MainActivity.this, o);
+            } catch (Exception e) {
+                Log.w(TAG, "updateMetadata failed", e);
+            }
+        }
+
+        /** Play/pause state and position for the media card and seek bar. Values are in milliseconds. */
+        @JavascriptInterface
+        public void updatePlaybackState(final boolean playing, final double positionMs, final double durationMs) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("playing", playing);
+                o.put("position", Math.max(0, positionMs) / 1000.0);
+                o.put("duration", Math.max(0, durationMs) / 1000.0);
+                PlaybackService.update(MainActivity.this, o);
+            } catch (Exception e) {
+                Log.w(TAG, "updatePlaybackState failed", e);
+            }
+        }
+
         @JavascriptInterface
         public void clearSaved() {
             synchronized (lock) {
