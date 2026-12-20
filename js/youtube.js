@@ -6,8 +6,8 @@
    Google Drive app folder. The sign-in stays saved: a refresh token renews the
    access token without asking the user again.
 */
-import { cleanText } from './api.js?v=18';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=18';
+import { cleanText } from './api.js?v=19';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=19';
 
 const CLIENT_KEY = 'sonora:yt:client:v1';
 const TOKEN_KEY = 'sonora:yt:token:v1';
@@ -155,7 +155,10 @@ export async function fetchLikedVideos(limit = 50) {
   try { parsed = JSON.parse(res); } catch { parsed = null; }
   if (parsed && (parsed.error || (typeof parsed.status === 'number' && parsed.status >= 400))) {
     const code = Number(parsed.status) || 0;
-    if (code === 401 || code === 403) { try { setEmbeddedCookies(''); } catch { /* ignore */ } }
+    if (code === 401 || code === 403) {
+      try { setEmbeddedCookies(''); } catch { /* ignore */ }
+      throw new Error('YouTube session expired. Re-link in Library.');
+    }
     return [];
   }
   let data = null;

@@ -803,6 +803,36 @@ public class MainActivity extends Activity {
     }
 
 
+    @JavascriptInterface
+    public String spotifyGetAccessToken(final String cookie) {
+        try {
+            String c = cookie == null ? "" : cookie;
+            java.net.URL u = new java.net.URL("https://open.spotify.com/get_access_token?reason=transport&productType=web_player");
+            java.net.HttpURLConnection con = (java.net.HttpURLConnection) u.openConnection();
+            con.setRequestMethod("GET");
+            con.setConnectTimeout(20000);
+            con.setReadTimeout(20000);
+            con.setRequestProperty("Cookie", c);
+            con.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+            con.setRequestProperty("Accept", "application/json");
+            int code = con.getResponseCode();
+            java.io.InputStream is = (code >= 200 && code < 300) ? con.getInputStream() : con.getErrorStream();
+            StringBuilder sb = new StringBuilder();
+            if (is != null) {
+                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8));
+                String line;
+                while ((line = br.readLine()) != null) { sb.append(line); }
+                br.close();
+            }
+            con.disconnect();
+            if (code >= 400) return "{\"status\":" + code + ",\"error\":\"HTTP " + code + "\"}";
+            if (sb.length() == 0) return "{}";
+            return sb.toString();
+        } catch (Exception e) {
+            return "{\"error\":\"" + (e.getMessage() == null ? "fetch failed" : e.getMessage().replace("\"", "\\\"")) + "\"}";
+        }
+    }
+
     private String extractCookie(String cookies, String name) {
         if (cookies == null || name == null) return "";
         String[] parts = cookies.split(";");

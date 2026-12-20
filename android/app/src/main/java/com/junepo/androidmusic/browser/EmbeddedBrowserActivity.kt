@@ -38,6 +38,7 @@ class EmbeddedBrowserActivity : Activity() {
         const val EXTRA_LOGIN_JSON = "login_json"
         const val CALLBACK_PAGE = "https://junepo9.github.io/android-music/oauth/callback.html"
         const val SEARCH_ENGINE_URL = "https://www.google.com/search?q="
+        const val MOBILE_CHROME_UA = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     }
 
     private lateinit var webView: WebView
@@ -75,9 +76,8 @@ class EmbeddedBrowserActivity : Activity() {
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
         settings.setSupportZoom(true)
-        // Clean Chrome-like UA so Google is less likely to block embedded login.
-        val ua = settings.userAgentString
-        settings.userAgentString = ua.replace("; wv", "").replace("Version/4.0", "")
+        // Use a mobile Chrome user agent without "wv" so providers do not block embedded login.
+        settings.userAgentString = MOBILE_CHROME_UA
 
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
@@ -172,18 +172,68 @@ class EmbeddedBrowserActivity : Activity() {
         return url.startsWith(CALLBACK_PAGE) || url.startsWith("androidmusic://oauth/callback")
     }
 
+    private var spotifyHandled: Boolean = false
+
     private fun tryHandleLoginSuccess(url: String) {
         if (finished) return
         val p = provider.lowercase()
         if (p == "spotify" || p == "") {
-            if (url.contains("open.spotify.com") && !url.contains("accounts.spotify.com")) {
-                // Poll /get_access_token until a real (non-anonymous) token is available.
-                webView.evaluateJavascript(
-                    "(function(){var tries=0;var max=20;function poll(){tries++;try{fetch('/get_access_token?reason=transport&productType=web_player',{credentials:'include'}).then(function(r){return r.json();}).then(function(d){if(d&&d.accessToken&&d.isAnonymous!==true){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken(JSON.stringify(d));}else if(tries<max){setTimeout(poll,600);}else{if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');}}).catch(function(e){if(tries<max)setTimeout(poll,600);else if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');});}catch(e){if(tries<max)setTimeout(poll,600);}}poll();})();",
-                    null
-                )
+            val u = android.net.Uri.parse(url)
+            val host = u.host ?: ""
+            val path = u.path ?: ""
+            if (host == "open.spotify.com" && (path == "/" || path == "/webplayer")) {
+                if (spotifyHandled) return
+                spotifyHandled = true
+                // Flush cookies before reading them.
+                try { CookieManager.getInstance().flush() } catch (e: Exception) { }
+                val cookies = CookieManager.getInstance().getCookie("https://open.spotify.com")
+                val hasSpDc = !cookies.isNullOrBlank() && cookies.contains("sp_dc=")
+                if (!hasSpDc) {
+                    spotifyHandled = false
+                    evaluateSpotifyFallback()
+                    return
+                }
+                // Prefer a native request with a mobile Chrome user agent.
+                Thread {
+                    var ok = false
+                    try {
+                        val con = (java.net.URL("https://open.spotify.com/get_access_token?reason=transport&productType=web_player").openConnection() as java.net.HttpURLConnection)
+                        con.requestMethod = "GET"
+                        con.connectTimeout = 20000
+                        con.readTimeout = 20000
+                        con.setRequestProperty("Cookie", cookies)
+                        con.setRequestProperty("User-Agent", MOBILE_CHROME_UA)
+                        con.setRequestProperty("Accept", "application/json")
+                        val code = con.responseCode
+                        val stream = if (code in 200..299) con.inputStream else con.errorStream
+                        val sb = StringBuilder()
+                        stream?.bufferedReader()?.use { r -> var line = r.readLine(); while (line != null) { sb.append(line); line = r.readLine() } }
+                        con.disconnect()
+                        if (code in 200..299 && sb.length > 0) {
+                            val json = org.json.JSONObject(sb.toString())
+                            val accessToken = json.optString("accessToken", "")
+                            val isAnonymous = json.optBoolean("isAnonymous", false)
+                            if (accessToken.isNotBlank() && !isAnonymous) {
+                                runOnUiThread {
+                                    if (!finished) finishWithLogin(provider, json.toString())
+                                }
+                                ok = true
+                            }
+                        }
+                    } catch (e: Exception) { /* fall through to JS fallback */ }
+                    if (!ok) {
+                        runOnUiThread {
+                            if (!finished) {
+                                spotifyHandled = false
+                                evaluateSpotifyFallback()
+                            }
+                        }
+                    }
+                }.start()
                 return
             }
+            // Do not finish on intermediate accounts.spotify.com URLs.
+            if (url.contains("accounts.spotify.com")) return
         }
         if (p == "google" || p == "") {
             if (url.contains("music.youtube.com")) {
@@ -191,6 +241,14 @@ class EmbeddedBrowserActivity : Activity() {
                 return
             }
         }
+    }
+
+    private fun evaluateSpotifyFallback() {
+        if (finished) return
+        webView.evaluateJavascript(
+            "(function(){var tries=0;var max=18;function poll(){tries++;try{fetch('/get_access_token?reason=transport&productType=web_player',{credentials:'include'}).then(function(r){return r.json();}).then(function(d){if(d&&d.accessToken&&d.isAnonymous!==true){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken(JSON.stringify(d));}else if(tries<max){setTimeout(poll,700);}else{if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');}}).catch(function(e){if(tries<max)setTimeout(poll,700);else if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');});}catch(e){if(tries<max)setTimeout(poll,700);}}poll();})();",
+            null
+        )
     }
 
     private fun finishWithLogin(prov: String, tokenJson: String?) {

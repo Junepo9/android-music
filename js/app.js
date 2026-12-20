@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=18';
-import * as lyrics from './lyrics.js?v=18';
-import { Player } from './player.js?v=18';
-import * as cache from './cache.js?v=18';
+} from './api.js?v=19';
+import * as lyrics from './lyrics.js?v=19';
+import { Player } from './player.js?v=19';
+import * as cache from './cache.js?v=19';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -17,20 +17,20 @@ import {
   setEmbeddedCookies as ytSetEmbeddedCookies,
   validateSession as ytValidateSession,
   fetchLikedVideos as ytFetchLikedVideos,
-} from './youtube.js?v=18';
+} from './youtube.js?v=19';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
   signInWithToken as spSignInWithToken,
-} from './spotify.js?v=18';
-import * as plugins from './plugins.js?v=18';
-import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=18';
-import * as account from './account.js?v=18';
+} from './spotify.js?v=19';
+import * as plugins from './plugins.js?v=19';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=19';
+import * as account from './account.js?v=19';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=18';
+} from './dom.js?v=19';
 
 const $ = (id) => document.getElementById(id);
 
@@ -838,6 +838,7 @@ async function runSearch() {
     if ((err && err.name === 'AbortError') || ctrl !== searchCtrl) return;
     const msg = (err && err.message) || 'Check your connection and try again.';
     const isYT = mode === 'youtube';
+    if (isYT && /expired|Re-link/i.test(msg)) renderAccount();
     $('search-results').replaceChildren(stateBox(isYT ? 'account' : 'search', 'Search failed', msg,
       isYT ? 'Open Library' : 'Retry', isYT ? goYouTubeSetup : runSearch));
   }
@@ -1534,12 +1535,27 @@ async function onSpotifySignIn() {
   btn.disabled = true;
   $('s-continue-label').textContent = 'Waiting for Spotify…';
   try {
-    // Prefer proper OAuth 2.0 + PKCE via the system browser (works in APK too).
-    if (canOpenExternal() || spGetClientId()) {
-      if (!spGetClientId()) {
-        toast('Spotify sign-in needs a Client ID. Add it in the source (DEFAULT_CLIENT_ID).');
+    const hasClient = !!spGetClientId();
+    // Zero-config embedded login is the primary path when no Client ID is set.
+    if (!hasClient) {
+      if (canOpenEmbedded()) {
+        const payload = await openEmbeddedLogin('spotify', 'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F');
+        if (payload && payload.cancelled) throw new Error('Sign-in was cancelled.');
+        if (payload && payload.error) throw new Error(String(payload.error));
+        const accessToken = (payload && (payload.accessToken || payload.token)) || '';
+        if (!accessToken) throw new Error('Spotify did not return a token. Try again.');
+        await spSignInWithToken(payload);
+        resetSpotifyState();
+        renderAccount();
+        loadSpotifyPlaylists();
+        toast('Signed in with Spotify.');
         return;
       }
+      toast('Spotify sign-in needs the web version. Open this site in a browser to sign in.');
+      return;
+    }
+    // PKCE path is optional when a Client ID is configured.
+    if (canOpenExternal()) {
       await spConnect();
       resetSpotifyState();
       renderAccount();
@@ -1547,9 +1563,9 @@ async function onSpotifySignIn() {
       toast('Signed in with Spotify.');
       return;
     }
-    // Legacy fallback: embedded browser token extraction (often blocked by Spotify).
     if (canOpenEmbedded()) {
       const payload = await openEmbeddedLogin('spotify', 'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F');
+      if (payload && payload.cancelled) throw new Error('Sign-in was cancelled.');
       if (payload && payload.error) throw new Error(String(payload.error));
       const accessToken = (payload && (payload.accessToken || payload.token)) || '';
       if (!accessToken) throw new Error('Spotify did not return a token. Try again.');
@@ -1558,10 +1574,6 @@ async function onSpotifySignIn() {
       renderAccount();
       loadSpotifyPlaylists();
       toast('Signed in with Spotify.');
-      return;
-    }
-    if (!spGetClientId()) {
-      toast('Spotify sign-in needs the web version. Open this site in a browser to sign in.');
       return;
     }
     await spConnect();

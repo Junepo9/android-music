@@ -5,8 +5,8 @@
    YouTube). The Spotify Web Playback SDK is not used (it does not work for free
    accounts or inside a WebView).
 */
-import { cleanText } from './api.js?v=18';
-import { callbackUrl, makePkce, randomToken, runAuth, canOpenExternal } from './oauth.js?v=18';
+import { cleanText } from './api.js?v=19';
+import { callbackUrl, makePkce, randomToken, runAuth, canOpenExternal } from './oauth.js?v=19';
 
 // Default Spotify Client ID. Register an app at https://developer.spotify.com/dashboard
 // and paste its Client ID here. No Client ID paste UI is shipped.
@@ -67,9 +67,14 @@ export function getToken() {
 }
 
 /** True when the user is signed in to Spotify. */
+function spDcFromCookie(cookie) {
+  const m = String(cookie || '').match(/(?:^|;\s*)sp_dc=([^;]+)/);
+  return m ? m[1].trim() : '';
+}
+
 export function isSignedIn() {
   const s = readSession();
-  return !!(s && s.profile && (s.refresh_token || (s.access_token && Date.now() < (s.expires_at || 0))));
+  return !!(s && s.profile && (s.refresh_token || s.cookie || s.sp_dc || (s.access_token && Date.now() < (s.expires_at || 0))));
 }
 
 /** { id, name, email, picture } or null. */
@@ -101,37 +106,77 @@ function storeToken(accessToken, expiresIn, scope, profile, refreshToken) {
 
 async function refreshAccessToken() {
   const s = readSession();
-  const clientId = getClientId();
-  if (!s || !s.refresh_token || !clientId) return null;
-  if (refreshing) return refreshing;
-  refreshing = (async () => {
-    let res;
-    try {
-      res = await fetch(TOKEN_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          client_id: clientId,
-          grant_type: 'refresh_token',
-          refresh_token: s.refresh_token,
-        }).toString(),
-      });
-    } catch {
-      throw new Error('Spotify is not reachable. Check your connection.');
-    }
-    let data = null;
-    try { data = await res.json(); } catch { data = null; }
-    if (!res.ok || !data || !data.access_token) {
-      if (res.status === 400 || res.status === 401) {
-        const cur = readSession();
-        if (cur) { cur.refresh_token = ''; cur.access_token = ''; cur.expires_at = 0; writeSession(cur); }
+  if (!s) return null;
+  const clientId = s.client_id || getClientId();
+  // OAuth refresh-token path.
+  if (s.refresh_token && clientId) {
+    if (refreshing) return refreshing;
+    refreshing = (async () => {
+      let res;
+      try {
+        res = await fetch(TOKEN_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: clientId,
+            grant_type: 'refresh_token',
+            refresh_token: s.refresh_token,
+          }).toString(),
+        });
+      } catch {
+        throw new Error('Spotify is not reachable. Check your connection.');
+      }
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+      if (!res.ok || !data || !data.access_token) {
+        if (res.status === 400 || res.status === 401) {
+          const cur = readSession();
+          if (cur) { cur.refresh_token = ''; cur.access_token = ''; cur.expires_at = 0; writeSession(cur); }
+          return null;
+        }
+        throw new Error('Could not renew your Spotify sign-in. Try again.');
+      }
+      return storeToken(data.access_token, data.expires_in, data.scope || s.scope, s.profile, data.refresh_token || s.refresh_token);
+    })();
+    try { return await refreshing; } finally { refreshing = null; }
+  }
+  // Embedded (zero-config) path: refresh using the sp_dc cookie.
+  const cookie = s.cookie || s.sp_dc || spDcFromCookie(s.cookie || '');
+  if (cookie) {
+    if (refreshing) return refreshing;
+    refreshing = (async () => {
+      let raw = null;
+      try {
+        if (window.AndroidMusic && typeof window.AndroidMusic.spotifyGetAccessToken === 'function') {
+          raw = window.AndroidMusic.spotifyGetAccessToken(cookie);
+        }
+      } catch { raw = null; }
+      if (!raw) return null;
+      let data = null;
+      try { data = JSON.parse(raw); } catch { data = null; }
+      if (!data || !data.accessToken || data.isAnonymous === true) {
+        if (data && (data.status === 401 || data.status === 403)) {
+          const cur = readSession();
+          if (cur) { cur.access_token = ''; cur.expires_at = 0; cur.cookie = ''; cur.sp_dc = ''; writeSession(cur); }
+        }
         return null;
       }
-      throw new Error('Could not renew your Spotify sign-in. Try again.');
-    }
-    return storeToken(data.access_token, data.expires_in, data.scope || s.scope, s.profile, data.refresh_token || s.refresh_token);
-  })();
-  try { return await refreshing; } finally { refreshing = null; }
+      const expiresAt = Number(data.expirationTimestampMs || data.expiresAt || 0);
+      const expiresIn = expiresAt > Date.now()
+        ? Math.max(60, Math.round((expiresAt - Date.now()) / 1000))
+        : 3600;
+      const nextClientId = data.clientId ? String(data.clientId) : (s.client_id || '');
+      const rec = storeToken(data.accessToken, expiresIn, SCOPES, s.profile, '');
+      if (nextClientId) rec.client_id = nextClientId;
+      rec.cookie = cookie;
+      rec.sp_dc = data.sp_dc ? String(data.sp_dc) : spDcFromCookie(cookie);
+      if (expiresAt > 0) rec.expires_at = expiresAt;
+      writeSession(rec);
+      return rec;
+    })();
+    try { return await refreshing; } finally { refreshing = null; }
+  }
+  return null;
 }
 
 /** Get a valid access token, renewing it when needed. */
@@ -226,12 +271,22 @@ export async function signInWithToken(payload) {
     ? payload.trim()
     : String((payload && (payload.accessToken || payload.token)) || '').trim();
   if (!accessToken) throw new Error('Spotify did not return a token. Try again.');
-  const expiresIn = (payload && (payload.expiresAt || payload.expires_at))
-    ? Math.max(60, Math.round(((payload.expiresAt || payload.expires_at) - Date.now()) / 1000))
+  const clientId = (payload && (payload.clientId || payload.client_id)) ? String(payload.clientId || payload.client_id).trim() : '';
+  const cookie = (payload && (payload.cookies || payload.cookie)) ? String(payload.cookies || payload.cookie) : '';
+  const spDc = (payload && payload.sp_dc) ? String(payload.sp_dc).trim() : spDcFromCookie(cookie);
+  const expiresAt = (payload && (payload.expiresAt || payload.expires_at)) ? Number(payload.expiresAt || payload.expires_at) : 0;
+  const expiresIn = expiresAt > Date.now()
+    ? Math.max(60, Math.round((expiresAt - Date.now()) / 1000))
     : 3600;
   const profile = await fetchProfile(accessToken);
   if (!profile) throw new Error('Could not read your Spotify profile (HTTP status check failed). Try again.');
-  return storeToken(accessToken, expiresIn, SCOPES, profile, '');
+  const rec = storeToken(accessToken, expiresIn, SCOPES, profile, '');
+  if (clientId) rec.client_id = clientId;
+  if (cookie) rec.cookie = cookie;
+  if (spDc) rec.sp_dc = spDc;
+  if (expiresAt > 0) rec.expires_at = expiresAt;
+  writeSession(rec);
+  return rec;
 }
 
 /* ---------- Web API ---------- */
