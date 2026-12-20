@@ -1139,3 +1139,72 @@ body.perf .np-bg { display: none; }
   .np-play.is-playing, .tab.is-active svg, .np.is-open .np-meta, .np.is-open .np-seek,
   .np.is-open .np-controls, .np.is-open .np-volume { animation: none !important; }
 }
+
+/* ---------- Accounts & Sign-In ---------- */
+.acct-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+  padding: 16px; display: flex; flex-direction: column; gap: 12px; margin-top: 12px;
+}
+.acct-card-head { display: flex; align-items: center; gap: 12px; }
+.acct-brand { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; color: #fff; }
+.acct-brand svg { width: 20px; height: 20px; }
+.acct-brand.g { background: linear-gradient(135deg, #4285f4, #34a853 55%, #fbbc05); }
+.acct-brand.sp { background: #1db954; }
+.acct-brand-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.acct-brand-text strong { font-size: 15px; }
+.acct-brand-text span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#g-signed-out, #g-signed-in, #s-signed-out, #s-signed-in { display: flex; flex-direction: column; gap: 12px; }
+#g-signed-out .hint, #s-signed-out .hint { margin: 0; }
+.acct-avatar.sp { background: #1db954; }
+
+/* ---------- Plugin Manager ---------- */
+.pm-head { display: flex; align-items: center; gap: 12px; padding: calc(20px + var(--safe-t)) 0 12px; }
+.pm-head h1 { margin: 0; font-size: 26px; letter-spacing: -.02em; font-weight: 800; }
+.pm-section-head { display: flex; align-items: center; justify-content: space-between; margin: 18px 2px 10px; }
+.pm-section-head h2 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+.pm-install {
+  display: inline-flex; align-items: center; gap: 5px; padding: 7px 12px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; font-weight: 700; color: var(--text);
+}
+.pm-install svg { width: 15px; height: 15px; }
+.pm-list { display: flex; flex-direction: column; gap: 8px; }
+.pm-row {
+  display: flex; align-items: center; gap: 4px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 16px; padding: 10px 6px 10px 12px;
+}
+.pm-row.is-off { opacity: .58; }
+.pm-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; text-align: left; }
+.plug-ico {
+  width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; flex: none;
+  color: #fff; font-weight: 800; font-size: 17px; letter-spacing: -.02em;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+.pm-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.pm-name { font-size: 14.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-act, .pm-chev { width: 36px; height: 36px; flex: none; }
+.pm-chev { color: var(--muted); }
+.pm-get {
+  display: inline-flex; align-items: center; gap: 4px; padding: 7px 11px; border-radius: 999px;
+  background: var(--grad); color: #fff; font-size: 12px; font-weight: 700; margin-right: 6px; flex: none;
+}
+.pm-get svg { width: 14px; height: 14px; }
+.pm-danger { color: #ff8a9c; }
+
+/* Plugin details sheet */
+.sheet { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; }
+.sheet-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.sheet-card {
+  position: relative; width: min(100%, 820px); max-height: 86vh; overflow: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 24px 24px 0 0;
+  padding: 18px 18px calc(18px + var(--safe-b)); display: flex; flex-direction: column; gap: 12px;
+  animation: viewIn .22s ease;
+}
+.sheet-head { display: flex; align-items: center; gap: 12px; }
+.sheet-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.sheet-title strong { font-size: 16px; }
+.sheet-title span { font-size: 12px; color: var(--muted); }
+.pd-rows { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.pd-rows > div { display: flex; justify-content: space-between; gap: 12px; }
+.pd-rows dt { color: var(--muted); font-size: 13px; }
+.pd-rows dd { margin: 0; font-size: 13px; font-weight: 600; text-align: right; overflow-wrap: anywhere; }

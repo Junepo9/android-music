@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07070c">
+  <title>Sign in · Android's music</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #07070c; color: #f5f5fb; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+    body { display: grid; place-items: center; padding: 24px; text-align: center; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { color: #9c9cb5; font-size: 14px; line-height: 1.5; margin: 0 0 18px; }
+    a { display: inline-block; padding: 12px 22px; border-radius: 999px; background: linear-gradient(135deg, #7c5cff, #ff4d8d); color: #fff; text-decoration: none; font-weight: 700; }
+    a[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Android's music</h1>
+    <p id="msg">Finishing sign-in…</p>
+    <a id="open" href="../" hidden>Open Android's music</a>
+  </main>
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search);
+      var h = new URLSearchParams(location.hash.replace(/^#/, ''));
+      function get(k) { return q.get(k) || h.get(k) || ''; }
+      var params = new URLSearchParams();
+      ['code', 'state', 'error', 'error_description'].forEach(function (k) {
+        var v = get(k);
+        if (v) params.set(k, v);
+      });
+      var state = get('state');
+      var err = get('error');
+      var msg = document.getElementById('msg');
+      var open = document.getElementById('open');
+
+      // APK sign-in: the state carries "-apk-". Send the result to the app deep link.
+      if (state.indexOf('-apk-') >= 0) {
+        msg.textContent = err ? 'Sign-in did not finish. Returning to Android\'s music…' : 'Sign-in complete. Returning to Android\'s music…';
+        location.replace('androidmusic://oauth/callback?' + params.toString());
+        return;
+      }
+
+      // Website / PWA sign-in popup: post the result back to the app window.
+      if (window.opener) {
+        msg.textContent = err ? 'Sign-in did not finish. You can close this window.' : 'Sign-in complete. You can close this window.';
+        try {
+          window.opener.postMessage({ type: 'sonora-oauth', href: location.href }, location.origin);
+        } catch (e) { /* ignore */ }
+        return;
+      }
+
+      // Opened in a normal browser tab: offer a link back to the app.
+      msg.textContent = err ? 'Sign-in did not finish.' : 'Sign-in complete. You can close this tab.';
+      open.hidden = false;
+    })();
+  </script>
+</body>
+</html>

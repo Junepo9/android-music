@@ -2,11 +2,11 @@
 import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
-  streamUrl, isCacheable, deezerTopTracks,
-} from './api.js?v=11';
-import * as lyrics from './lyrics.js?v=11';
-import { Player } from './player.js?v=11';
-import * as cache from './cache.js?v=11';
+  streamUrl, isCacheable, deezerTopTracks, deezerSearch,
+} from './api.js?v=12';
+import * as lyrics from './lyrics.js?v=12';
+import { Player } from './player.js?v=12';
+import * as cache from './cache.js?v=12';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -14,11 +14,19 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js?v=11';
-import * as account from './account.js?v=11';
+} from './youtube.js?v=12';
+import {
+  getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
+  getAccount as spGetAccount, isSignedIn as spIsSignedIn,
+  connect as spConnect, disconnect as spDisconnect,
+  searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
+} from './spotify.js?v=12';
+import * as plugins from './plugins.js?v=12';
+import { canOpenExternal } from './oauth.js?v=12';
+import * as account from './account.js?v=12';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=11';
+} from './dom.js?v=12';
 
 const $ = (id) => document.getElementById(id);
 
@@ -52,6 +60,7 @@ const SOURCE_LABEL = {
   'archive-item': 'Internet Archive',
   itunes: 'Apple Music · 30-sec preview',
   deezer: 'Deezer · 30-sec preview',
+  spotify: 'Spotify · catalog',
 };
 
 let player = null; // made in init (needs the YouTube player box)
@@ -84,6 +93,10 @@ let toastTimer = 0;
 let prefetchedKey = '';
 let recoTimer = 0;
 let recoBuilding = false;
+let pluginsReloadTimer = 0;
+let pmReturnView = 'library';
+let pmDetailId = null;
+const spState = { loaded: false, loading: false, active: null, playlists: [], tracks: [] };
 
 /* ================= small storage helpers ================= */
 
@@ -291,6 +304,10 @@ function renderGenres() {
 function renderTrending() {
   const row = $('trending-row');
   row.replaceChildren();
+  if (!plugins.isEnabled('audius')) {
+    row.append(stateBox('plugin', 'Audius is off', 'Turn on the Audius plugin to load popular songs.', 'Open Plugin Manager', openPlugins));
+    return;
+  }
   if (!state.trending.length) {
     row.append(stateBox('note', 'No popular songs here yet', 'Try another genre.', 'Reload', () => loadTrending(true)));
     return;
@@ -301,6 +318,11 @@ function renderTrending() {
 }
 
 async function loadTrending(force = false) {
+  if (!plugins.isEnabled('audius')) {
+    state.trending = [];
+    renderTrending();
+    return;
+  }
   const genre = state.genre;
   const store = readJSON(TRENDING_KEY, { genres: {} });
   if (!store.genres || typeof store.genres !== 'object') store.genres = {};
@@ -344,6 +366,10 @@ function renderTop100() {
   const row = $('top100-row');
   if (!row) return;
   row.replaceChildren();
+  if (!plugins.isEnabled('deezer')) {
+    row.append(stateBox('plugin', 'Deezer is off', 'Install the Deezer plugin to load the Top 100 chart.', 'Open Plugin Manager', openPlugins));
+    return;
+  }
   if (!state.top100.length) {
     row.append(stateBox('note', 'No songs yet', 'Try again later.', 'Reload', () => loadTop100(true)));
     return;
@@ -354,6 +380,11 @@ function renderTop100() {
 }
 
 async function loadTop100(force = false) {
+  if (!plugins.isEnabled('deezer')) {
+    state.top100 = [];
+    renderTop100();
+    return;
+  }
   const store = readJSON('sonora:top100:v1', null);
   const hasCache = !!(store && Array.isArray(store.list) && store.list.length);
   const fresh = hasCache && Date.now() - (Number(store.t) || 0) < TRENDING_TTL;
@@ -395,7 +426,7 @@ function renderReco() {
   if (!block || !row) return;
   const note = $('reco-note');
   if (note) note.textContent = ytIsSignedIn() ? 'Synced to your account' : 'Made for you';
-  if (!state.reco.length) {
+  if (!plugins.isEnabled('recommender') || !state.reco.length) {
     block.hidden = true;
     row.replaceChildren();
     return;
@@ -425,6 +456,7 @@ async function loadEssentials() {
 
 /** Build a fresh "For you" list from your songs, current charts and internet favourites. */
 async function buildReco() {
+  if (!plugins.isEnabled('recommender') || !plugins.isEnabled('audius')) return;
   if (recoBuilding) { scheduleReco(); return; }
   recoBuilding = true;
   try {
@@ -484,11 +516,15 @@ async function buildReco() {
 
 /* ================= YouTube Music popular ================= */
 
+function ytPluginOn() {
+  return ytIsSignedIn() && plugins.isEnabled('ytmusic');
+}
+
 function renderYTPopular() {
   const block = $('yt-popular-block');
   const row = $('yt-popular-row');
   if (!block || !row) return;
-  if (!ytIsSignedIn() || !state.ytPopular.length) {
+  if (!ytPluginOn() || !state.ytPopular.length) {
     block.hidden = true;
     row.replaceChildren();
     return;
@@ -501,7 +537,7 @@ function renderYTPopular() {
 }
 
 async function loadYTPopular(force = false) {
-  if (!ytIsSignedIn()) {
+  if (!ytPluginOn()) {
     state.ytPopular = [];
     renderYTPopular();
     return;
@@ -547,6 +583,10 @@ function renderRecent() {
 function renderConcerts() {
   const row = $('concerts-row');
   row.replaceChildren();
+  if (!plugins.isEnabled('archive')) {
+    row.append(stateBox('plugin', 'Internet Archive is off', 'Turn on the Internet Archive plugin to see live shows.', 'Open Plugin Manager', openPlugins));
+    return;
+  }
   if (!state.concerts.length) {
     row.append(stateBox('live', 'No live shows found', 'Try again later.', 'Reload', () => loadConcerts(true)));
     return;
@@ -556,6 +596,11 @@ function renderConcerts() {
 }
 
 async function loadConcerts(force = false) {
+  if (!plugins.isEnabled('archive')) {
+    state.concerts = [];
+    renderConcerts();
+    return;
+  }
   const store = readJSON(CONCERTS_KEY, null);
   const hasCache = !!(store && Array.isArray(store.list) && store.list.length);
   const fresh = hasCache && Date.now() - (Number(store.t) || 0) < CONCERT_TTL;
@@ -586,6 +631,7 @@ async function loadConcerts(force = false) {
 }
 
 async function playRecording(item) {
+  if (!plugins.isEnabled('archive')) { toast('Turn on the Internet Archive plugin first.'); return; }
   toast('Loading the show…');
   try {
     const tracks = await archiveTracks(item.id);
@@ -599,6 +645,10 @@ async function playRecording(item) {
 function renderRadio() {
   const list = $('radio-list');
   list.replaceChildren();
+  if (!plugins.isEnabled('radio')) {
+    list.append(stateBox('plugin', 'Radio Browser is off', 'Turn on the Radio Browser plugin to see stations.', 'Open Plugin Manager', openPlugins));
+    return;
+  }
   if (!state.radio.length) {
     list.append(stateBox('radio', 'No stations found', 'Try again later.', 'Reload', () => loadRadio(true)));
     return;
@@ -609,6 +659,11 @@ function renderRadio() {
 }
 
 async function loadRadio(force = false) {
+  if (!plugins.isEnabled('radio')) {
+    state.radio = [];
+    renderRadio();
+    return;
+  }
   const store = readJSON(RADIO_KEY, null);
   const hasCache = !!(store && Array.isArray(store.list) && store.list.length);
   const fresh = hasCache && Date.now() - (Number(store.t) || 0) < RADIO_TTL;
@@ -641,14 +696,51 @@ async function loadRadio(force = false) {
 /* ================= search ================= */
 
 function renderSearchHint() {
+  const ytOff = !plugins.isEnabled('ytmusic');
   const hints = {
-    songs: ['search', 'Find something to play', 'Search free songs on Audius.'],
+    songs: ['search', 'Find something to play', 'Search songs from your enabled song plugins.'],
     archive: ['live', 'Find live shows', 'Search live concerts on the Internet Archive.'],
-    youtube: ['search', 'Search YouTube Music', ytIsSignedIn() ? 'Type a song or artist.' : 'Sign in with Google in Library first.'],
+    youtube: ['search', 'Search YouTube Music', ytOff ? 'Turn on the YouTube Music plugin in Plugin Manager.' : (ytIsSignedIn() ? 'Type a song or artist.' : 'Sign in with Google in Library first.')],
     radio: ['radio', 'Find a station', 'Search radio stations from around the world.'],
   };
   const [icon, title, sub] = hints[state.searchMode] || hints.songs;
-  $('search-results').replaceChildren(stateBox(icon, title, sub, state.searchMode === 'youtube' && !ytIsSignedIn() ? 'Open Library' : null, () => goYouTubeSetup()));
+  let action = null;
+  let onAction = null;
+  if (state.searchMode === 'youtube' && ytOff) { action = 'Open Plugin Manager'; onAction = openPlugins; }
+  else if (state.searchMode === 'youtube' && !ytIsSignedIn()) { action = 'Open Library'; onAction = goYouTubeSetup; }
+  else if (state.searchMode === 'archive' && !plugins.isEnabled('archive')) { action = 'Open Plugin Manager'; onAction = openPlugins; }
+  else if (state.searchMode === 'radio' && !plugins.isEnabled('radio')) { action = 'Open Plugin Manager'; onAction = openPlugins; }
+  $('search-results').replaceChildren(stateBox(icon, title, sub, action, onAction));
+}
+
+/** Search all enabled song plugins in priority order and merge the results. */
+async function searchSongs(q, signal) {
+  const out = [];
+  const seen = new Set();
+  let lastErr = null;
+  let providers = 0;
+  const add = (list) => {
+    for (const t of list || []) {
+      if (!t || !t.key || seen.has(t.key)) continue;
+      if (out.length >= 30) return;
+      seen.add(t.key);
+      out.push(t);
+    }
+  };
+  for (const id of plugins.enabledIds()) {
+    if (out.length >= 30) break;
+    try {
+      if (id === 'audius') { providers++; add(await audiusSearch(q, 25, signal)); }
+      else if (id === 'deezer') { providers++; add(await deezerSearch(q, 10, signal)); }
+      else if (id === 'spotify' && spIsSignedIn()) { providers++; add(await spSearchTracks(q, 10)); }
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
+      lastErr = err;
+    }
+  }
+  if (!providers) throw new Error('Turn on a song plugin in Plugin Manager.');
+  if (!out.length && lastErr) throw lastErr;
+  return out;
 }
 
 function renderSearchResults() {
@@ -668,7 +760,9 @@ function renderSearchResults() {
   state.searchResults.forEach((t, i) => {
     const onPlay = state.searchMode === 'archive'
       ? () => playRecording(t)
-      : () => player.playList(state.searchResults, i);
+      : t.source === 'spotify'
+        ? () => playSpotifyTrack(t)
+        : () => player.playList(state.searchResults, i);
     out.append(trackRow(t, onPlay));
   });
   markPlaying();
@@ -684,7 +778,10 @@ async function runSearch() {
     return;
   }
   const mode = state.searchMode;
-  if (mode === 'youtube' && !ytIsSignedIn()) {
+  const blocked = (mode === 'youtube' && (!ytIsSignedIn() || !plugins.isEnabled('ytmusic')))
+    || (mode === 'archive' && !plugins.isEnabled('archive'))
+    || (mode === 'radio' && !plugins.isEnabled('radio'));
+  if (blocked) {
     state.searchResults = [];
     renderSearchHint();
     return;
@@ -694,7 +791,7 @@ async function runSearch() {
   skeletonRows($('search-results'), 6);
   try {
     let list;
-    if (mode === 'songs') list = await audiusSearch(q, 25, ctrl.signal);
+    if (mode === 'songs') list = await searchSongs(q, ctrl.signal);
     else if (mode === 'archive') list = await archiveSearchRecordings(q, 20, ctrl.signal);
     else if (mode === 'youtube') list = await searchYouTube(q, 25);
     else list = await radioSearch(q, 30, ctrl.signal);
@@ -856,51 +953,87 @@ function syncStatusText() {
 }
 
 function renderAccount() {
-  const signedIn = ytIsSignedIn();
-  const acct = ytGetAccount() || {};
-  const clientId = ytGetClientId();
+  const gIn = ytIsSignedIn();
+  const gAcct = ytGetAccount() || {};
+  const gClient = ytGetClientId();
+  const sIn = spIsSignedIn();
+  const sAcct = spGetAccount() || {};
+  const sClient = spGetClientId();
   const status = $('acct-status');
   if (!status) return;
-  status.textContent = signedIn ? 'Signed in' : 'Optional';
-  status.classList.toggle('is-on', signedIn);
-  $('acct-signed-out').hidden = signedIn;
-  $('acct-signed-in').hidden = !signedIn;
-  $('acct-origin').textContent = location.origin;
-  $('acct-redirect').textContent = ytRedirectUri();
-  const input = $('acct-client-input');
-  if (document.activeElement !== input) input.value = clientId;
-  const setup = $('acct-setup');
-  if (setup && !signedIn) setup.open = !clientId;
-  if (signedIn) {
-    const name = acct.name || acct.email || 'Google account';
-    $('acct-avatar').textContent = String(name || 'G').trim().charAt(0).toUpperCase() || 'G';
-    $('acct-name').textContent = name;
-    $('acct-email').textContent = acct.email || '';
+  status.textContent = (gIn || sIn) ? 'Linked' : 'Optional';
+  status.classList.toggle('is-on', gIn || sIn);
+
+  /* Google card */
+  $('g-status').textContent = gIn ? 'Linked' : 'Not linked';
+  $('g-status').classList.toggle('is-on', gIn);
+  $('g-signed-out').hidden = gIn;
+  $('g-signed-in').hidden = !gIn;
+  $('g-origin').textContent = location.origin;
+  $('g-redirect').textContent = ytRedirectUri();
+  const gi = $('g-client-input');
+  if (gi && document.activeElement !== gi) gi.value = gClient;
+  const gSetup = $('g-setup');
+  if (gSetup && !gIn) gSetup.open = !gClient;
+  if (gIn) {
+    const name = gAcct.name || gAcct.email || 'Google account';
+    $('g-avatar').textContent = String(name || 'G').trim().charAt(0).toUpperCase() || 'G';
+    $('g-name').textContent = name;
+    $('g-email').textContent = gAcct.email || '';
     const st = account.syncStatus();
-    $('acct-sync-status').textContent = syncStatusText();
-      $('acct-sync-now').disabled = !!st.syncing;
-    $('acct-sync-now-label').textContent = st.syncing ? 'Syncing…' : 'Sync now';
+    $('g-sync-status').textContent = syncStatusText();
+    $('g-sync-now').disabled = !!st.syncing;
+    $('g-sync-now-label').textContent = st.syncing ? 'Syncing…' : 'Sync now';
   }
+
+  /* Spotify card */
+  $('s-status').textContent = sIn ? 'Linked' : 'Not linked';
+  $('s-status').classList.toggle('is-on', sIn);
+  $('s-signed-out').hidden = sIn;
+  $('s-signed-in').hidden = !sIn;
+  $('s-redirect').textContent = spRedirectUri();
+  const si = $('s-client-input');
+  if (si && document.activeElement !== si) si.value = sClient;
+  const sSetup = $('s-setup');
+  if (sSetup && !sIn) sSetup.open = !sClient;
+  if (sIn) {
+    const name = sAcct.name || sAcct.email || 'Spotify account';
+    $('s-avatar').textContent = String(name || 'S').trim().charAt(0).toUpperCase() || 'S';
+    $('s-name').textContent = name;
+    $('s-email').textContent = sAcct.email || '';
+  }
+
   const label = $('home-signin-label');
-  if (label) label.textContent = signedIn ? 'Account' : 'Sign in';
-  // Make sure the Google button is rendered when signed out.
+  if (label) label.textContent = (gIn || sIn) ? 'Accounts' : 'Sign in';
+  // Google's embedded button works only in a browser. The APK opens the system browser.
   const btnBox = $('google-signin-btn');
-  if (btnBox && !btnBox.childElementCount && !signedIn && ytOneTapAvailable() && ytGetClientId()) {
-    ytRenderGoogleButton(btnBox, onOneTapCredential);
+  if (btnBox) {
+    if (canOpenExternal()) {
+      btnBox.hidden = true;
+      btnBox.replaceChildren();
+    } else if (!btnBox.childElementCount && !gIn && ytOneTapAvailable() && gClient) {
+      ytRenderGoogleButton(btnBox, onOneTapCredential);
+    }
   }
-  $('home-signin').setAttribute('aria-label', signedIn ? 'Open your account' : 'Sign in (optional)');
+  $('home-signin').setAttribute('aria-label', (gIn || sIn) ? 'Open Accounts & Sign-In' : 'Sign in (optional)');
   const rn = $('reco-note');
-  if (rn) rn.textContent = signedIn ? 'Synced to your account' : 'Made for you';
+  if (rn) rn.textContent = gIn ? 'Synced to your account' : 'Made for you';
   renderYT();
+  renderSpotify();
 }
 
 function renderYT() {
-  const connected = ytIsSignedIn();
+  const signedIn = ytIsSignedIn();
+  const connected = signedIn && plugins.isEnabled('ytmusic');
   const status = $('yt-status');
   if (!status) return;
   status.textContent = connected ? 'Connected' : 'Not connected';
   status.classList.toggle('is-on', connected);
-  $('yt-hint').hidden = connected;
+  const ytHint = $('yt-hint');
+  ytHint.hidden = connected;
+  ytHint.textContent = (signedIn && !connected)
+    ? 'The YouTube Music plugin is off. Turn it on in Plugin Manager.'
+    : 'Sign in with Google above to play your YouTube Music playlists and liked songs.';
 
   const chips = $('yt-playlists');
   chips.replaceChildren();
@@ -944,6 +1077,7 @@ function renderYT() {
 }
 
 async function loadYTPlaylists() {
+  if (!ytPluginOn()) return;
   if (ytState.loading) return;
   ytState.loading = true;
   renderYT();
@@ -965,6 +1099,7 @@ async function selectYTPlaylist(id) {
   ytState.tracks = [];
   ytState.loading = true;
   renderYT();
+  if (!ytPluginOn()) { ytState.loading = false; renderYT(); return; }
   try {
     const tracks = await ytPlaylistTracks(id, 50);
     if (ytState.active !== id) return;
@@ -987,13 +1122,13 @@ function resetYTState() {
 async function onAccountSignIn(loginHint = '') {
   if (!ytGetClientId()) {
     toast('Paste your Google Client ID first.');
-    const input = $('acct-client-input');
+    const input = $('g-client-input');
     if (input) input.focus();
     return;
   }
-  const btn = $('acct-signin');
+  const btn = $('g-continue');
   btn.disabled = true;
-  $('acct-signin-label').textContent = 'Waiting for Google…';
+  $('g-continue-label').textContent = 'Waiting for Google…';
   try {
     await ytConnect(loginHint);
     resetYTState();
@@ -1009,7 +1144,7 @@ async function onAccountSignIn(loginHint = '') {
     toast((err && err.message) || 'Could not sign in.');
   } finally {
     btn.disabled = false;
-    $('acct-signin-label').textContent = 'Sign in with Google';
+    $('g-continue-label').textContent = 'Continue with Google';
     renderAccount();
   }
 }
@@ -1040,28 +1175,34 @@ async function onOneTapCredential(credential) {
 
 /** Wire up Google One Tap + the rendered Google button when signed out. */
 function setupOneTap() {
-  const statusEl = $('onetap-status');
+  const note = $('g-note');
   const btnBox = $('google-signin-btn');
+  const fallback = $('g-continue');
   if (btnBox) btnBox.replaceChildren();
   if (ytIsSignedIn()) {
-    if (statusEl) statusEl.textContent = '';
+    if (note) note.textContent = '';
     if (btnBox) btnBox.hidden = true;
+    if (fallback) fallback.hidden = true;
+    return;
+  }
+  // The APK opens the system browser (Google blocks embedded WebViews).
+  if (canOpenExternal()) {
+    if (btnBox) btnBox.hidden = true;
+    if (fallback) fallback.hidden = false;
+    if (note) note.textContent = 'Google sign-in opens in your browser and returns to the app.';
     return;
   }
   const clientId = ytGetClientId();
   if (!clientId) {
-    const fallbackBtn = $('acct-signin');
-    if (fallbackBtn) fallbackBtn.hidden = false;
+    if (fallback) fallback.hidden = false;
     if (btnBox) btnBox.hidden = true;
-    if (statusEl) statusEl.textContent = 'Add your Google Client ID above to turn on sign-in.';
+    if (note) note.textContent = 'Add your Google Client ID above to turn on sign-in.';
     return;
   }
   if (!ytOneTapAvailable()) {
-    const fallbackBtn = $('acct-signin');
-    if (fallbackBtn) fallbackBtn.hidden = false;
+    if (fallback) fallback.hidden = false;
     if (btnBox) btnBox.hidden = true;
-    if (statusEl) statusEl.textContent = 'Loading Google sign-in…';
-    // Retry once the GIS script has loaded.
+    if (note) note.textContent = 'Loading Google sign-in…';
     let tries = 0;
     const iv = setInterval(() => {
       tries++;
@@ -1074,24 +1215,21 @@ function setupOneTap() {
     return;
   }
   // Show only the Google button (hide our fallback button when GIS is ready).
-  const fallbackBtn = $('acct-signin');
   if (btnBox) ytRenderGoogleButton(btnBox, onOneTapCredential);
   if (btnBox && btnBox.childElementCount) {
-    if (fallbackBtn) fallbackBtn.hidden = true;
+    if (fallback) fallback.hidden = true;
     if (btnBox) btnBox.hidden = false;
   } else {
-    if (fallbackBtn) fallbackBtn.hidden = false;
+    if (fallback) fallback.hidden = false;
     if (btnBox) btnBox.hidden = true;
   }
-  if (statusEl) statusEl.textContent = 'Starting sign-in…';
-  // Start the One Tap prompt. Report its status so the user can see why it may
-  // not appear (cooldown, no Google session, etc.).
+  if (note) note.textContent = 'Starting sign-in…';
   const started = ytStartOneTap(onOneTapCredential, (notification) => {
-    if (!statusEl) return;
+    if (!note) return;
     try {
       if (notification && typeof notification.isDisplayed === 'function') {
         if (notification.isDisplayed()) {
-          statusEl.textContent = 'Sign in is showing at the top of the page. Tap your Google account.';
+          note.textContent = 'Sign in is showing at the top of the page. Tap your Google account.';
           return;
         }
       }
@@ -1106,31 +1244,19 @@ function setupOneTap() {
             opt_out_or_no_session: 'No Google account is signed in to this browser. Sign in to Google first, or use the button below.',
             issuing_failed: 'Google could not sign you in. Check your Client ID and the web address you added.',
           };
-          statusEl.textContent = (reason in map) ? map[reason] : 'Sign-in could not show. Use the Google button below.';
+          note.textContent = (reason in map) ? map[reason] : 'Sign-in could not show. Use the Google button below.';
           return;
-        }
-      }
-      if (notification && typeof notification.getDismissedReason === 'function') {
-        const r = notification.getDismissedReason();
-        if (r) {
-          const map = {
-            user_cancel: 'Sign-in was closed. It will try again later.',
-            tap_outside: 'Sign-in was closed. It will try again later.',
-            auto_cancel: 'Sign-in closed itself. Use the Google button below.',
-            credential_returned: 'Sign-in worked.',
-          };
-          statusEl.textContent = (r in map) ? map[r] : 'Sign-in was closed. Use the Google button below.';
         }
       }
     } catch { /* ignore */ }
   });
-  if (!started && statusEl) {
-    statusEl.textContent = 'Could not start Google sign-in. Check your Client ID.';
+  if (!started && note) {
+    note.textContent = 'Could not start Google sign-in. Check your Client ID.';
   }
 }
 
 async function onSyncNow() {
-  const btn = $('acct-sync-now');
+  const btn = $('g-sync-now');
   if (btn.disabled) return;
   btn.disabled = true;
   const res = await account.syncNow();
@@ -1161,7 +1287,323 @@ function refreshAfterSync() {
   updateNPLike();
   updateSaveBtn();
   renderOffline();
+  plugins.reload();
+  renderPlugins();
   renderAccount();
+}
+
+/* ================= Spotify (catalog plugin) ================= */
+
+function resetSpotifyState() {
+  spState.loaded = false;
+  spState.loading = false;
+  spState.active = null;
+  spState.playlists = [];
+  spState.tracks = [];
+}
+
+function renderSpotify() {
+  const block = $('sp-block');
+  if (!block) return;
+  const signedIn = spIsSignedIn();
+  block.hidden = !signedIn;
+  if (!signedIn) return;
+  const on = plugins.isEnabled('spotify');
+  const hint = $('sp-hint');
+  if (hint) hint.hidden = on;
+  const chips = $('sp-playlists');
+  const list = $('sp-tracks');
+  const accountLine = $('sp-account');
+  if (!chips || !list || !accountLine) return;
+  chips.replaceChildren();
+  chips.hidden = !on || !spState.playlists.length;
+  if (on) {
+    spState.playlists.forEach((p) => {
+      chips.append(h('button', {
+        class: 'chip' + (spState.active === p.id ? ' is-active' : ''),
+        type: 'button',
+        text: p.title,
+        onclick: () => selectSpotifyPlaylist(p.id),
+      }));
+    });
+  }
+  if (!on) {
+    list.hidden = true;
+    list.replaceChildren();
+    accountLine.textContent = '';
+    return;
+  }
+  list.hidden = false;
+  accountLine.textContent = spState.loading ? '' : 'Spotify is a catalog plugin. Audio comes from enabled Audio plugins.';
+  if (spState.loading) {
+    skeletonRows(list, 4);
+    return;
+  }
+  list.replaceChildren();
+  if (spState.tracks.length) {
+    spState.tracks.forEach((t) => list.append(trackRow(t, () => playSpotifyTrack(t))));
+    markPlaying();
+    markSaved();
+  } else if (spState.active) {
+    list.append(stateBox('note', 'No songs in this playlist', 'Try another playlist.'));
+  }
+  if (signedIn && on && !spState.loaded && !spState.loading) setTimeout(loadSpotifyPlaylists, 0);
+}
+
+async function loadSpotifyPlaylists() {
+  if (!spIsSignedIn() || !plugins.isEnabled('spotify') || spState.loading) return;
+  spState.loading = true;
+  renderSpotify();
+  try {
+    const mine = await spSavedPlaylists();
+    spState.playlists = [{ id: 'liked', title: 'Liked songs' }, ...mine];
+  } catch (err) {
+    spState.playlists = [{ id: 'liked', title: 'Liked songs' }];
+    toast((err && err.message) || 'Could not load your Spotify playlists.');
+  }
+  spState.loaded = true;
+  spState.loading = false;
+  renderSpotify();
+  if (spIsSignedIn() && plugins.isEnabled('spotify') && !spState.active && spState.playlists.length) selectSpotifyPlaylist(spState.playlists[0].id);
+}
+
+async function selectSpotifyPlaylist(id) {
+  spState.active = id;
+  spState.tracks = [];
+  spState.loading = true;
+  renderSpotify();
+  if (!spIsSignedIn() || !plugins.isEnabled('spotify')) {
+    spState.loading = false;
+    renderSpotify();
+    return;
+  }
+  try {
+    const tracks = await spPlaylistTracks(id, 50);
+    if (spState.active !== id) return;
+    spState.tracks = tracks;
+  } catch (err) {
+    toast((err && err.message) || 'Could not load this playlist.');
+  }
+  spState.loading = false;
+  renderSpotify();
+}
+
+/** Choose the best playable result for a Spotify catalog track. */
+function pickBestMatch(list, track) {
+  if (!list || !list.length) return null;
+  const d = Number(track && track.duration) || 0;
+  if (d > 0) {
+    const near = list.find((t) => Number(t.duration) > 0 && Math.abs(Number(t.duration) - d) <= Math.max(15, d * 0.15));
+    if (near) return near;
+  }
+  return list[0];
+}
+
+/** Find audio for a Spotify catalog track through enabled Audio plugins. */
+async function resolveAudio(track) {
+  if (!track || track.source !== 'spotify') return track;
+  const q = `${track.artist || ''} ${track.title || ''}`.trim();
+  let ytTried = false;
+  let lastErr = null;
+  for (const id of plugins.enabledIds()) {
+    if (id === 'audius') {
+      try {
+        const list = await audiusSearch(q, 5);
+        const hit = pickBestMatch(list, track);
+        if (hit) return hit;
+      } catch (err) { lastErr = err; }
+    } else if ((id === 'newpipe' || id === 'ytmusic') && !ytTried) {
+      ytTried = true;
+      if (!ytIsSignedIn()) continue;
+      try {
+        const list = await searchYouTube(q, 5);
+        const hit = pickBestMatch(list, track);
+        if (hit) return hit;
+      } catch (err) { lastErr = err; }
+    }
+  }
+  throw new Error((lastErr && lastErr.message) || 'No audio source found for this song.');
+}
+
+async function playSpotifyTrack(track) {
+  toast('Finding audio for this song…');
+  try {
+    const hit = await resolveAudio(track);
+    player.playList([hit], 0);
+  } catch (err) {
+    toast((err && err.message) || 'Could not find audio for this song.');
+  }
+}
+
+async function onSpotifySignIn() {
+  if (!spGetClientId()) {
+    toast('Paste your Spotify Client ID first.');
+    const input = $('s-client-input');
+    if (input) input.focus();
+    return;
+  }
+  const btn = $('s-continue');
+  btn.disabled = true;
+  $('s-continue-label').textContent = 'Waiting for Spotify…';
+  try {
+    await spConnect();
+    resetSpotifyState();
+    renderAccount();
+    loadSpotifyPlaylists();
+    toast('Signed in with Spotify.');
+  } catch (err) {
+    toast((err && err.message) || 'Could not sign in with Spotify.');
+  } finally {
+    btn.disabled = false;
+    $('s-continue-label').textContent = 'Continue with Spotify';
+    renderAccount();
+  }
+}
+
+function onSpotifySignOut() {
+  spDisconnect();
+  resetSpotifyState();
+  renderAccount();
+  toast('Signed out of Spotify.');
+}
+
+/* ================= Plugin Manager ================= */
+
+function openPlugins() {
+  if (state.view !== 'plugins') pmReturnView = state.view;
+  setView('plugins');
+  renderPlugins();
+}
+
+function closePlugins() {
+  closePluginDetail();
+  setView(pmReturnView || 'library');
+}
+
+function pluginRow(p, installedView) {
+  const ico = h('span', { class: 'plug-ico', style: { background: p.color }, text: p.glyph });
+  const text = h('div', { class: 'pm-text' },
+    h('span', { class: 'pm-name', text: p.name }),
+    h('span', { class: 'pm-sub', text: `${p.category} • ${p.author}${installedView && !p.enabled ? ' • Off' : ''}` })
+  );
+  const row = h('div', { class: 'pm-row' + (p.enabled ? '' : ' is-off'), dataset: { pluginId: p.id } },
+    h('button', { class: 'pm-main', type: 'button', onclick: () => openPluginDetail(p.id) }, ico, text)
+  );
+  if (installedView) {
+    row.append(h('button', {
+      class: 'icon-btn pm-act',
+      type: 'button',
+      'aria-label': p.enabled ? (p.builtIn ? 'Disable ' + p.name : 'Remove ' + p.name) : 'Enable ' + p.name,
+      onclick: (e) => {
+        e.stopPropagation();
+        if (p.enabled) {
+          plugins.uninstall(p.id);
+          toast(p.builtIn ? p.name + ' turned off.' : p.name + ' removed.');
+        } else {
+          plugins.install(p.id);
+          toast(p.name + ' is on.');
+        }
+      },
+    }, svgIcon(p.enabled ? 'trash' : 'plus')));
+  } else {
+    row.append(h('button', {
+      class: 'pm-get',
+      type: 'button',
+      onclick: () => {
+        plugins.install(p.id);
+        toast(p.name + ' installed and on.');
+      },
+    }, svgIcon('plus'), 'Install'));
+  }
+  row.append(h('button', {
+    class: 'icon-btn pm-chev',
+    type: 'button',
+    'aria-label': 'Details',
+    onclick: () => openPluginDetail(p.id),
+  }, svgIcon('chevron-right')));
+  return row;
+}
+
+function renderPlugins() {
+  const inst = $('pm-installed');
+  const disc = $('pm-discover');
+  if (!inst || !disc) return;
+  const all = plugins.list();
+  const installed = all.filter((p) => p.installed);
+  const discover = all.filter((p) => !p.installed);
+  inst.replaceChildren(...installed.map((p) => pluginRow(p, true)));
+  disc.replaceChildren(...discover.map((p) => pluginRow(p, false)));
+  const head = $('pm-discover-head');
+  if (head) head.hidden = !discover.length;
+  disc.hidden = !discover.length;
+  if (pmDetailId) renderPluginDetail(pmDetailId);
+}
+
+function openPluginDetail(id) {
+  pmDetailId = id;
+  renderPluginDetail(id);
+  const sheet = $('plugin-sheet');
+  if (sheet) sheet.hidden = false;
+}
+
+function closePluginDetail() {
+  pmDetailId = null;
+  const sheet = $('plugin-sheet');
+  if (sheet) sheet.hidden = true;
+}
+
+function renderPluginDetail(id) {
+  const p = plugins.get(id);
+  if (!p) return;
+  const ico = $('pd-ico');
+  if (ico) { ico.textContent = p.glyph; ico.style.background = p.color; }
+  $('pd-name').textContent = p.name;
+  $('pd-sub').textContent = `${p.category} • ${p.author}`;
+  $('pd-desc').textContent = p.description;
+  $('pd-category').textContent = p.category;
+  $('pd-author').textContent = p.author;
+  $('pd-version').textContent = p.version;
+  $('pd-status').textContent = p.enabled ? 'Enabled' : (p.installed ? 'Disabled' : 'Not installed');
+  $('pd-caps').textContent = (p.capabilities || []).join(', ') || 'None';
+  const reqRow = $('pd-requires-row');
+  if (reqRow) reqRow.hidden = !p.requiresSignIn;
+  if (p.requiresSignIn) {
+    const signed = p.requires === 'google' ? ytIsSignedIn() : p.requires === 'spotify' ? spIsSignedIn() : true;
+    $('pd-requires').textContent = p.requiresSignIn + (signed ? ' (signed in)' : ' (not signed in yet)');
+  }
+  const toggle = $('pd-toggle');
+  if (toggle) { toggle.checked = p.enabled; toggle.disabled = !p.installed; }
+  const all = plugins.list();
+  const idx = all.findIndex((x) => x.id === p.id);
+  $('pd-up').disabled = idx <= 0;
+  $('pd-down').disabled = idx < 0 || idx >= all.length - 1;
+  $('pd-remove').textContent = p.builtIn ? 'Disable' : 'Remove';
+}
+
+function onPluginsChange() {
+  renderPlugins();
+  renderSpotify();
+  renderYT();
+  renderReco();
+  clearTimeout(pluginsReloadTimer);
+  pluginsReloadTimer = setTimeout(refreshProviders, 150);
+}
+
+/** Reload the data sources after a plugin was turned on or off. */
+function refreshProviders() {
+  loadTrending(true);
+  loadTop100(true);
+  loadConcerts(true);
+  loadRadio(true);
+  if (ytIsSignedIn()) loadYTPopular(true); else renderYTPopular();
+  if (spIsSignedIn()) {
+    resetSpotifyState();
+    if (plugins.isEnabled('spotify')) loadSpotifyPlaylists();
+  }
+  renderAccount();
+  if (state.searchQuery) runSearch();
+  else renderSearchHint();
+  if (plugins.isEnabled('recommender') && plugins.isEnabled('audius')) scheduleReco();
 }
 
 /* ================= lyrics ================= */
@@ -1207,6 +1649,16 @@ async function loadLyricsFor(track) {
     renderLyrics();
     const body = $('np-lyrics-body');
     if (body) { body.replaceChildren(); body.append(h('p', { class: 'lyrics-line lyrics-muted', text: 'Lyrics are not available for live radio.' })); }
+    return;
+  }
+  if (!plugins.isEnabled('lrclib')) {
+    lyricsData = { plain: '', synced: [] };
+    renderLyrics();
+    const body = $('np-lyrics-body');
+    if (body) {
+      body.replaceChildren();
+      body.append(h('p', { class: 'lyrics-line lyrics-muted', text: 'Turn on the LRCLib Lyrics plugin in Plugin Manager to see lyrics.' }));
+    }
     return;
   }
   lyricsLoading = true;
@@ -1376,6 +1828,7 @@ function setView(name) {
     renderAccount();
     renderOffline();
   }
+  if (name === 'plugins') renderPlugins();
 }
 
 /* ================= player events ================= */
@@ -1439,6 +1892,10 @@ function init() {
   player.addEventListener('queueend', async (e) => {
     const t = (e.detail && e.detail.track) || player.current;
     if (!t) return;
+    if (!plugins.isEnabled('recommender') || !plugins.isEnabled('audius')) {
+      toast('Recommendations are off. Turn on the Play Next Recommender plugin.');
+      return;
+    }
     toast('Finding recommended songs…');
     try {
       const list = await audiusSearch(`${t.artist || ''} ${t.title || ''}`.trim(), 15);
@@ -1601,26 +2058,63 @@ function init() {
     toast('Saved data cleared. Reload the page.');
   });
 
-  /* Account (optional Google sign-in) and YouTube Music */
+  /* Accounts & Sign-In (Google, Spotify) */
   $('home-signin').addEventListener('click', goYouTubeSetup);
-  $('acct-save-client').addEventListener('click', () => {
-    const id = $('acct-client-input').value.trim();
+  $('g-save-client').addEventListener('click', () => {
+    const id = $('g-client-input').value.trim();
     if (!id) { toast('Paste your Google Client ID.'); return; }
     if (!/\.apps\.googleusercontent\.com$/i.test(id)) {
       toast('Paste the full Client ID. It ends with .apps.googleusercontent.com.');
       return;
     }
     ytSetClientId(id);
-    toast('Client ID saved. Now tap Sign in with Google.');
+    toast('Client ID saved. Now tap Continue with Google.');
     renderAccount();
     setupOneTap();
   });
-  $('acct-signin').addEventListener('click', onAccountSignIn);
-  $('acct-signout').addEventListener('click', onAccountSignOut);
-  $('acct-sync-now').addEventListener('click', onSyncNow);
-  $('acct-client-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); $('acct-save-client').click(); }
+  $('g-continue').addEventListener('click', () => onAccountSignIn());
+  $('g-signout').addEventListener('click', onAccountSignOut);
+  $('g-sync-now').addEventListener('click', onSyncNow);
+  $('g-client-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); $('g-save-client').click(); }
   });
+  $('s-save-client').addEventListener('click', () => {
+    const id = $('s-client-input').value.trim();
+    if (!id) { toast('Paste your Spotify Client ID.'); return; }
+    spSetClientId(id);
+    toast('Client ID saved. Now tap Continue with Spotify.');
+    renderAccount();
+  });
+  $('s-continue').addEventListener('click', onSpotifySignIn);
+  $('s-signout').addEventListener('click', onSpotifySignOut);
+  $('s-client-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); $('s-save-client').click(); }
+  });
+
+  /* Plugin Manager */
+  $('open-plugins-btn').addEventListener('click', openPlugins);
+  $('pm-back').addEventListener('click', closePlugins);
+  $('pm-install-btn').addEventListener('click', () => {
+    const head = $('pm-discover-head');
+    if (head) head.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('plugin-sheet-close').addEventListener('click', closePluginDetail);
+  $('plugin-sheet-scrim').addEventListener('click', closePluginDetail);
+  $('pd-toggle').addEventListener('change', () => {
+    if (!pmDetailId) return;
+    plugins.setEnabled(pmDetailId, $('pd-toggle').checked);
+  });
+  $('pd-up').addEventListener('click', () => { if (pmDetailId) plugins.move(pmDetailId, -1); });
+  $('pd-down').addEventListener('click', () => { if (pmDetailId) plugins.move(pmDetailId, 1); });
+  $('pd-remove').addEventListener('click', () => {
+    if (!pmDetailId) return;
+    const p = plugins.get(pmDetailId);
+    if (!p) return;
+    plugins.uninstall(p.id);
+    toast(p.builtIn ? p.name + ' disabled.' : p.name + ' removed.');
+    closePluginDetail();
+  });
+  plugins.onChange(onPluginsChange);
 
   /* first renders */
   renderGenres();
@@ -1631,6 +2125,7 @@ function init() {
   renderLiked();
   renderLocal();
   renderOffline();
+  renderPlugins();
   renderAccount();
   renderYTPopular();
   renderSearchHint();
@@ -1641,6 +2136,7 @@ function init() {
   loadTop100();
   loadRadio();
   if (ytIsSignedIn()) loadYTPopular();
+  if (spIsSignedIn()) loadSpotifyPlaylists();
 
   /* PWA service worker (web only). The APK loads bundled files from the app. */
   if (!cache.isApk && 'serviceWorker' in navigator) {
@@ -1670,13 +2166,14 @@ function init() {
 
   // The Google session lasts about 1 hour. Update the account card when it ends.
   setInterval(() => {
-    const card = $('acct-signed-in');
+    const card = $('g-signed-in');
     if (card && !card.hidden && !ytIsSignedIn() && !account.syncStatus().syncing) renderAccount();
   }, 30000);
 
   window.__sonora = {
-    player, state, cache, account,
+    player, state, cache, account, plugins,
     yt: { isSignedIn: ytIsSignedIn, getAccount: ytGetAccount, clientId: ytGetClientId, connect: ytConnect, disconnect: ytDisconnect },
+    sp: { isSignedIn: spIsSignedIn, getAccount: spGetAccount, clientId: spGetClientId, connect: spConnect, disconnect: spDisconnect },
   };
 }
 

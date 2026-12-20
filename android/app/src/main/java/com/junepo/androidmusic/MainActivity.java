@@ -55,6 +55,8 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private File musicDir;
     private final Object lock = new Object();
+    private volatile boolean pageReady = false;
+    private String pendingOAuth = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -105,11 +107,57 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                pageReady = false;
+                super.onPageStarted(view, url, favicon);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+                super.onPageFinished(view, url);
+                String link = pendingOAuth;
+                if (link != null) {
+                    pendingOAuth = null;
+                    deliverOAuth(link);
+                }
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) showFallback();
             }
         });
         wv.loadUrl(START_URL);
+        handleOAuthIntent(getIntent());
+    }
+
+    /** Deep link from the sign-in callback page: androidmusic://oauth/callback?... */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOAuthIntent(intent);
+    }
+
+    private void handleOAuthIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        Uri data = intent.getData();
+        if (!"androidmusic".equals(data.getScheme())) return;
+        String link = data.toString();
+        if (pageReady) deliverOAuth(link);
+        else pendingOAuth = link;
+    }
+
+    private void deliverOAuth(final String link) {
+        if (wv == null) return;
+        main.post(new Runnable() {
+            @Override public void run() {
+                if (wv != null) {
+                    wv.evaluateJavascript("window.__androidOAuth && window.__androidOAuth(" + JSONObject.quote(link) + ")", null);
+                }
+            }
+        });
     }
 
     private void askNotificationPermission() {
@@ -380,6 +428,27 @@ public class MainActivity extends Activity {
                 PlaybackService.update(MainActivity.this, o);
             } catch (Exception e) {
                 Log.w(TAG, "updateMedia failed", e);
+            }
+        }
+
+        /** Open an external https page (sign-in) in the system browser / Chrome Custom Tab. */
+        @JavascriptInterface
+        public boolean openUrl(final String url) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return false;
+            try {
+                final Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                i.addCategory(Intent.CATEGORY_BROWSABLE);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (i.resolveActivity(getPackageManager()) == null) return false;
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        try { startActivity(i); } catch (Exception e) { Log.w(TAG, "openUrl failed", e); }
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                Log.w(TAG, "openUrl failed", e);
+                return false;
             }
         }
 

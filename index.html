@@ -52,6 +52,9 @@
   <symbol id="i-account" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></symbol>
   <symbol id="i-live" viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></symbol>
   <symbol id="i-sync" viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></symbol>
+  <symbol id="i-plugin" viewBox="0 0 24 24"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></symbol>
 </svg>
 
 <!-- Liquid glass refraction filter -->
@@ -161,42 +164,85 @@
       </section>
 
       <section class="block" id="account-block">
-        <div class="block-head"><h2>Account</h2><span id="acct-status" class="pill">Optional</span></div>
-        <div class="yt-card">
-          <div id="acct-signed-out">
-            <p class="hint"><b>Sign in is optional.</b> Android's music works without an account. Sign in with Google if you want to sync your liked songs, recently played, recommendations and settings on all your devices. You also get YouTube Music.</p>
-            <details class="acct-setup" id="acct-setup">
+        <div class="block-head"><h2>Accounts &amp; Sign-In</h2><span id="acct-status" class="pill">Optional</span></div>
+        <p class="hint"><b>Sign-in is optional.</b> Android's music works without an account. This hub links Google and Spotify to one app profile. They are separate services, so you sign in to each one you want to use. A linked account keeps your liked songs, recently played, recommendations, settings and plugin states in sync on all your devices.</p>
+
+        <div class="acct-card">
+          <div class="acct-card-head">
+            <span class="acct-brand g"><svg><use href="#i-account"/></svg></span>
+            <div class="acct-brand-text"><strong>Google</strong><span>YouTube Music · account sync</span></div>
+            <span id="g-status" class="pill">Not linked</span>
+          </div>
+          <div id="g-signed-out">
+            <details class="acct-setup" id="g-setup">
               <summary>Set up Google (one time)</summary>
               <ol class="steps">
                 <li>Open <b>console.cloud.google.com</b> and make a project.</li>
                 <li>Open <b>APIs &amp; Services → Library</b>. Enable <b>YouTube Data API v3</b> and <b>Google Drive API</b>.</li>
                 <li>In <b>Google Auth Platform → Audience</b> (OAuth consent screen), choose <b>External</b> and add your Google email as a test user.</li>
                 <li>Open <b>Clients → Create client → Web application</b>.</li>
-                <li>Add this JavaScript origin: <code id="acct-origin"></code></li>
-                <li>Add this redirect URI: <code id="acct-redirect"></code></li>
+                <li>Add this JavaScript origin: <code id="g-origin"></code></li>
+                <li>Add this redirect URI: <code id="g-redirect"></code></li>
                 <li>Copy the Client ID, paste it here, and tap Save.</li>
               </ol>
             </details>
             <div class="yt-form">
-              <input id="acct-client-input" type="text" placeholder="Paste Google Client ID" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Google Client ID">
-              <button class="btn ghost" id="acct-save-client" type="button">Save</button>
+              <input id="g-client-input" type="text" placeholder="Paste Google Client ID" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Google Client ID">
+              <button class="btn ghost" id="g-save-client" type="button">Save</button>
             </div>
             <div class="yt-actions acct-actions">
               <div id="google-signin-btn" class="google-signin-btn" aria-label="Sign in with Google"></div>
-              <button class="btn primary" id="acct-signin" type="button"><svg><use href="#i-account"/></svg><span id="acct-signin-label">Sign in with Google</span></button>
+              <button class="btn primary" id="g-continue" type="button"><svg><use href="#i-account"/></svg><span id="g-continue-label">Continue with Google</span></button>
             </div>
-            <p class="hint" id="onetap-status" aria-live="polite"></p>
+            <p class="hint" id="g-note" aria-live="polite"></p>
             <p class="hint">You stay signed in on this device, even after you close the app. Android's music renews your sign-in by itself. Tap Sign out to leave.</p>
           </div>
-          <div id="acct-signed-in" hidden>
+          <div id="g-signed-in" hidden>
             <div class="acct-row">
-              <span class="acct-avatar" id="acct-avatar">G</span>
-              <div class="acct-who"><strong id="acct-name"></strong><span id="acct-email"></span></div>
+              <span class="acct-avatar" id="g-avatar">G</span>
+              <div class="acct-who"><strong id="g-name"></strong><span id="g-email"></span></div>
             </div>
-            <p class="sync-line" id="acct-sync-status"></p>
+            <p class="sync-line" id="g-sync-status"></p>
             <div class="yt-actions">
-              <button class="btn primary" id="acct-sync-now" type="button"><svg><use href="#i-sync"/></svg><span id="acct-sync-now-label">Sync now</span></button>
-              <button class="btn ghost" id="acct-signout" type="button">Sign out</button>
+              <button class="btn primary" id="g-sync-now" type="button"><svg><use href="#i-sync"/></svg><span id="g-sync-now-label">Sync now</span></button>
+              <button class="btn ghost" id="g-signout" type="button">Sign out</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="acct-card">
+          <div class="acct-card-head">
+            <span class="acct-brand sp"><svg><use href="#i-note"/></svg></span>
+            <div class="acct-brand-text"><strong>Spotify</strong><span>Playlists · liked songs · catalog</span></div>
+            <span id="s-status" class="pill">Not linked</span>
+          </div>
+          <div id="s-signed-out">
+            <details class="acct-setup" id="s-setup">
+              <summary>Set up Spotify (one time)</summary>
+              <ol class="steps">
+                <li>Open <b>developer.spotify.com/dashboard</b> and log in.</li>
+                <li>Tap <b>Create app</b> and give it any name.</li>
+                <li>Add this <b>Redirect URI</b>: <code id="s-redirect"></code></li>
+                <li>Select <b>Web API</b>, save, then open the app Settings.</li>
+                <li>Copy the <b>Client ID</b>, paste it here, and tap Save.</li>
+              </ol>
+            </details>
+            <div class="yt-form">
+              <input id="s-client-input" type="text" placeholder="Paste Spotify Client ID" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Spotify Client ID">
+              <button class="btn ghost" id="s-save-client" type="button">Save</button>
+            </div>
+            <div class="yt-actions acct-actions">
+              <button class="btn primary" id="s-continue" type="button"><svg><use href="#i-note"/></svg><span id="s-continue-label">Continue with Spotify</span></button>
+            </div>
+            <p class="hint" id="s-note">Spotify adds playlists, liked songs and search. Audio comes from enabled Audio plugins (Audius, YouTube). Free accounts work.</p>
+          </div>
+          <div id="s-signed-in" hidden>
+            <div class="acct-row">
+              <span class="acct-avatar sp" id="s-avatar">S</span>
+              <div class="acct-who"><strong id="s-name"></strong><span id="s-email"></span></div>
+            </div>
+            <div class="yt-actions">
+              <button class="btn ghost" id="s-signout" type="button">Sign out</button>
             </div>
           </div>
         </div>
@@ -209,6 +255,16 @@
           <div class="chips yt-playlists" id="yt-playlists" hidden></div>
           <div class="list" id="yt-tracks" hidden></div>
           <p class="yt-account" id="yt-account"></p>
+        </div>
+      </section>
+
+      <section class="block" id="sp-block" hidden>
+        <div class="block-head"><h2>Spotify</h2><span id="sp-status" class="pill">Connected</span></div>
+        <div class="yt-card">
+          <p class="hint" id="sp-hint" hidden>Turn on the Spotify plugin in Plugin Manager to show your Spotify music here.</p>
+          <div class="chips yt-playlists" id="sp-playlists" hidden></div>
+          <div class="list" id="sp-tracks" hidden></div>
+          <p class="yt-account" id="sp-account"></p>
         </div>
       </section>
 
@@ -229,6 +285,9 @@
             <span>Animated cover art while playing</span>
           </label>
           <div class="yt-actions">
+            <button class="btn ghost" id="open-plugins-btn" type="button"><svg><use href="#i-plugin"/></svg>Plugin Manager</button>
+          </div>
+          <div class="yt-actions">
             <button class="btn ghost" id="clear-offline-btn" type="button">Clear offline songs</button>
             <button class="btn ghost" id="clear-data-btn" type="button">Clear saved data</button>
           </div>
@@ -240,6 +299,22 @@
         <div class="block-head"><h2>Liked</h2></div>
         <div class="list" id="liked-list"></div>
       </section>
+    </section>
+
+    <!-- PLUGIN MANAGER -->
+    <section id="view-plugins" class="view" aria-label="Plugin Manager">
+      <header class="pm-head">
+        <button class="icon-btn round" id="pm-back" type="button" aria-label="Back"><svg><use href="#i-chevron-down"/></svg></button>
+        <h1>Plugin Manager</h1>
+      </header>
+      <div class="pm-section-head">
+        <h2>Installed</h2>
+        <button class="pm-install" id="pm-install-btn" type="button"><svg><use href="#i-plus"/></svg>Install</button>
+      </div>
+      <div class="pm-list" id="pm-installed"></div>
+      <div class="pm-section-head" id="pm-discover-head"><h2>Discover plugins</h2></div>
+      <div class="pm-list" id="pm-discover"></div>
+      <p class="hint">Plugins add music sources, lyrics, recommendations and metadata. Turn a plugin off to remove its source from search and playback at once. Plugins are built-in modules in the app. The app does not download or run outside code.</p>
     </section>
   </main>
 
@@ -316,12 +391,39 @@
     </div>
   </div>
 
+  <!-- PLUGIN DETAILS -->
+  <div id="plugin-sheet" class="sheet" hidden>
+    <div class="sheet-scrim" id="plugin-sheet-scrim"></div>
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-label="Plugin details">
+      <div class="sheet-head">
+        <span class="plug-ico" id="pd-ico"></span>
+        <div class="sheet-title"><strong id="pd-name"></strong><span id="pd-sub"></span></div>
+        <button class="icon-btn" id="plugin-sheet-close" type="button" aria-label="Close"><svg><use href="#i-x"/></svg></button>
+      </div>
+      <p class="hint" id="pd-desc"></p>
+      <dl class="pd-rows">
+        <div><dt>Category</dt><dd id="pd-category"></dd></div>
+        <div><dt>Author</dt><dd id="pd-author"></dd></div>
+        <div><dt>Version</dt><dd id="pd-version"></dd></div>
+        <div><dt>Status</dt><dd id="pd-status"></dd></div>
+        <div><dt>Actions</dt><dd id="pd-caps"></dd></div>
+        <div id="pd-requires-row" hidden><dt>Sign-in</dt><dd id="pd-requires"></dd></div>
+      </dl>
+      <label class="switch"><input type="checkbox" id="pd-toggle"><span>Enabled</span></label>
+      <div class="yt-actions">
+        <button class="btn ghost" id="pd-up" type="button">Move up</button>
+        <button class="btn ghost" id="pd-down" type="button">Move down</button>
+        <button class="btn ghost pm-danger" id="pd-remove" type="button">Disable</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </div>
 
 <input type="file" id="file-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" multiple hidden>
 <input type="file" id="folder-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" webkitdirectory multiple hidden>
 
-<script type="module" src="js/app.js?v=11"></script>
+<script type="module" src="js/app.js?v=12"></script>
 </body>
 </html>

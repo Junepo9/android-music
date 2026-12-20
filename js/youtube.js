@@ -6,7 +6,8 @@
    Google Drive app folder. The sign-in stays saved: a refresh token renews the
    access token without asking the user again.
 */
-import { cleanText } from './api.js?v=11';
+import { cleanText } from './api.js?v=12';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=12';
 
 const CLIENT_KEY = 'sonora:yt:client:v1';
 const TOKEN_KEY = 'sonora:yt:token:v1';
@@ -35,9 +36,9 @@ export function setClientId(id) {
   resetGIS();
 }
 
-/** The redirect URL Google must allow. It is the folder this app runs in. */
+/** The redirect URL Google must allow. It is the OAuth callback page of this app. */
 export function redirectUri() {
-  try { return new URL('./', location.href).href; } catch { return location.origin + '/'; }
+  return callbackUrl();
 }
 
 function readSession() {
@@ -160,20 +161,6 @@ async function fetchProfile(accessToken) {
   } catch { return null; }
 }
 
-function base64Url(bytes) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-async function makePkce() {
-  const bytes = new Uint8Array(48);
-  crypto.getRandomValues(bytes);
-  const verifier = base64Url(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  return { verifier, challenge: base64Url(new Uint8Array(digest)) };
-}
-
 async function exchangeCode(code, verifier, redirect) {
   let res;
   try {
@@ -199,13 +186,14 @@ async function exchangeCode(code, verifier, redirect) {
   return data;
 }
 
-/** Open the Google sign-in window. Uses PKCE so the sign-in can stay saved. */
+/** Open the Google sign-in page. Uses PKCE so the sign-in can stay saved.
+ *  Website: popup window. APK: system browser, then the androidmusic:// deep link. */
 export async function connect(loginHint = '') {
   const hint = typeof loginHint === 'string' ? loginHint.trim() : (loginHint && loginHint.email ? String(loginHint.email).trim() : '');
   const clientId = getClientId();
   if (!clientId) throw new Error('Add your Google Client ID first.');
   const redirect = redirectUri();
-  const state = 'sonora' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const state = 'sonora-google-' + randomToken(12);
   let pkce = null;
   try { pkce = await makePkce(); } catch { pkce = null; }
   const params = new URLSearchParams({
@@ -223,65 +211,30 @@ export async function connect(loginHint = '') {
     params.set('code_challenge', pkce.challenge);
     params.set('code_challenge_method', 'S256');
   }
-  const popup = window.open('about:blank', 'sonora-google', 'width=520,height=660,menubar=no,toolbar=no');
-  if (!popup) throw new Error('Allow pop-ups for this page, then try again.');
-  try { popup.location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + params.toString(); } catch { /* ignore */ }
-
-  return new Promise((resolve, reject) => {
-    let finished = false;
-    const finish = (fn, value) => {
-      if (finished) return;
-      finished = true;
-      clearInterval(timer);
-      clearTimeout(deadline);
-      try { if (!popup.closed) popup.close(); } catch { /* ignore */ }
-      fn(value);
-    };
-    const fail = (msg) => finish(reject, new Error(msg));
-    const timer = setInterval(async () => {
-      if (popup.closed) { fail('Sign-in window closed.'); return; }
-      let href = '';
-      try { href = popup.location.href; } catch { return; } // still on Google
-      if (!href || !href.startsWith(redirect)) return;
-      let url;
-      try { url = new URL(href); } catch { return; }
-      const query = url.searchParams;
-      const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
-      const err = query.get('error') || hash.get('error');
-      const code = query.get('code');
-      const access = hash.get('access_token');
-      if (!err && !code && !access) return; // not back from Google yet
-      clearInterval(timer);
-      const gotState = query.get('state') || hash.get('state');
-      if (gotState !== state) { fail('Sign-in check failed. Try again.'); return; }
-      if (err) {
-        fail(err === 'access_denied' ? 'Sign-in was cancelled.' : 'Google sign-in failed: ' + err);
-        return;
-      }
-      try {
-        let token = access;
-        let expiresIn = hash.get('expires_in');
-        let scope = hash.get('scope');
-        let refresh = '';
-        if (code) {
-          if (!pkce) { fail('Sign-in could not be checked. Try again.'); return; }
-          const data = await exchangeCode(code, pkce.verifier, redirect);
-          token = data.access_token;
-          expiresIn = data.expires_in;
-          scope = data.scope || SCOPES;
-          refresh = data.refresh_token || '';
-        }
-        if (!token) { fail('Google did not return a token.'); return; }
-        // Read the profile so the account card can show the name and email.
-        const profile = await fetchProfile(token);
-        if (!profile) { fail('Could not read your Google profile. Try again.'); return; }
-        finish(resolve, storeToken(token, expiresIn, scope, profile, refresh));
-      } catch (e) {
-        fail((e && e.message) || 'Google sign-in failed.');
-      }
-    }, 400);
-    const deadline = setTimeout(() => fail('Sign-in took too long. Try again.'), 120000);
+  const res = await runAuth({
+    url: 'https://accounts.google.com/o/oauth2/v2/auth?' + params.toString(),
+    state,
+    redirect,
+    timeoutMs: 120000,
+    popupName: 'sonora-google',
   });
+  let token = '';
+  let expiresIn = 0;
+  let scope = SCOPES;
+  let refresh = '';
+  if (res.code) {
+    if (!pkce) throw new Error('Sign-in could not be checked. Try again.');
+    const data = await exchangeCode(res.code, pkce.verifier, redirect);
+    token = data.access_token;
+    expiresIn = data.expires_in;
+    scope = data.scope || SCOPES;
+    refresh = data.refresh_token || '';
+  }
+  if (!token) throw new Error('Google did not return a token.');
+  // Read the profile so the account card can show the name and email.
+  const profile = await fetchProfile(token);
+  if (!profile) throw new Error('Could not read your Google profile. Try again.');
+  return storeToken(token, expiresIn, scope, profile, refresh);
 }
 
 /* ---------- API ---------- */

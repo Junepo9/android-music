@@ -19,6 +19,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
+import android.view.View;
+import android.widget.RemoteViews;
 
 import org.json.JSONObject;
 
@@ -28,9 +30,12 @@ import java.net.URL;
 
 /**
  * Media card + system media session for the APK.
- * The card is the system MediaStyle card, built from the MediaSession metadata
- * and PlaybackState. That gives the phone's control panel and lock screen the
- * album art, title, artist, album, play/pause state and seek bar.
+ * Two layers work together:
+ * 1. A custom notification card (RemoteViews) with a visible seek bar, time
+ *    labels, album line (hidden when empty) and prev / play-pause / next buttons.
+ * 2. The system MediaSession metadata and playback state. This gives the phone's
+ *    control panel, lock screen and Bluetooth the title, artist, album, cover,
+ *    play/pause state and a working seek bar.
  * The WebView keeps playing the audio; this service keeps the process alive
  * while playing and sends button presses back to JS.
  */
@@ -39,6 +44,7 @@ public class PlaybackService extends Service {
     private static final String CHANNEL_ID = "playback";
     private static final int NOTIF_ID = 4211;
     private static final String DEFAULT_TITLE = "Android's music";
+    private static final int ACCENT = 0xFF4DA3FF;
 
     public static final String ACTION_UPDATE = "com.junepo.androidmusic.action.UPDATE";
     public static final String ACTION_PREV = "com.junepo.androidmusic.action.PREV";
@@ -65,6 +71,7 @@ public class PlaybackService extends Service {
     private boolean live = false;
     private long durationMs = 0;
     private long positionMs = 0;
+    private long positionAt = 0; // System clock time when positionMs was received
     private Bitmap art = null;
     private String artForUrl = "";
     private Thread artThread;
@@ -210,6 +217,7 @@ public class PlaybackService extends Service {
             } catch (Exception e) {
                 Log.w(TAG, "notification update failed", e);
             }
+            restartTick();
         }
         return START_NOT_STICKY;
     }
@@ -217,6 +225,7 @@ public class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        main.removeCallbacks(tick);
         try {
             if (nm != null) nm.cancel(NOTIF_ID);
             if (session != null) {
@@ -234,6 +243,30 @@ public class PlaybackService extends Service {
         return null;
     }
 
+    /* ---------- progress tick ---------- */
+
+    /** Re-post the card every second while playing so the seek bar moves. */
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            main.removeCallbacks(this);
+            if (!playing || !shown) return;
+            try {
+                updateSession();
+                if (!(title.isEmpty() && artist.isEmpty())) {
+                    nm.notify(NOTIF_ID, buildNotification());
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "progress tick failed", e);
+            }
+            main.postDelayed(this, 1000);
+        }
+    };
+
+    private void restartTick() {
+        main.removeCallbacks(tick);
+        if (playing && shown) main.postDelayed(tick, 1000);
+    }
+
     /* ---------- state ---------- */
 
     private void parse(String raw) {
@@ -245,7 +278,10 @@ public class PlaybackService extends Service {
             if (o.has("playing")) playing = o.optBoolean("playing", false);
             if (o.has("live")) live = o.optBoolean("live", false);
             if (o.has("duration")) durationMs = Math.max(0, Math.round(o.optDouble("duration", 0) * 1000));
-            if (o.has("position")) positionMs = Math.max(0, Math.round(o.optDouble("position", 0) * 1000));
+            if (o.has("position")) {
+                positionMs = Math.max(0, Math.round(o.optDouble("position", 0) * 1000));
+                positionAt = System.currentTimeMillis();
+            }
             if (o.has("artwork")) {
                 String u = o.optString("artwork", "");
                 String next = (u != null && (u.startsWith("http://") || u.startsWith("https://"))) ? u : "";
@@ -262,6 +298,26 @@ public class PlaybackService extends Service {
 
     private static String clean(String s) {
         return s == null ? "" : s.trim();
+    }
+
+    /** Position to show now: the last value from JS plus the time since then. */
+    private long displayPositionMs() {
+        long pos = positionMs;
+        if (playing && !live && positionAt > 0) {
+            long elapsed = System.currentTimeMillis() - positionAt;
+            if (elapsed > 0 && elapsed < 15000) pos += elapsed;
+        }
+        if (!live && durationMs > 0) pos = Math.min(pos, durationMs);
+        return Math.max(0, pos);
+    }
+
+    private static String formatTime(long ms) {
+        long total = Math.max(0, ms / 1000);
+        long h = total / 3600;
+        long m = (total / 60) % 60;
+        long s = total % 60;
+        if (h > 0) return String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s);
+        return String.format(java.util.Locale.US, "%d:%02d", m, s);
     }
 
     private String buildNotifKey() {
@@ -304,7 +360,7 @@ public class PlaybackService extends Service {
                     | PlaybackState.ACTION_SEEK_TO;
             int state = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
             boolean known = !live && durationMs > 0;
-            long pos = known ? Math.min(positionMs, durationMs) : PlaybackState.PLAYBACK_POSITION_UNKNOWN;
+            long pos = known ? displayPositionMs() : PlaybackState.PLAYBACK_POSITION_UNKNOWN;
             PlaybackState.Builder pb = new PlaybackState.Builder()
                     .setActions(actions)
                     .setState(state, pos, playing ? 1f : 0f)
@@ -320,8 +376,9 @@ public class PlaybackService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         String line = artist;
-        if (!album.isEmpty() && !album.equalsIgnoreCase(artist)) {
-            line = line.isEmpty() ? album : line + " \u00b7 " + album;
+        String cleanAlbum = (album.isEmpty() || album.equalsIgnoreCase(artist)) ? "" : album;
+        if (!cleanAlbum.isEmpty()) {
+            line = line.isEmpty() ? cleanAlbum : line + " \u00b7 " + cleanAlbum;
         }
         b.setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(title.isEmpty() ? DEFAULT_TITLE : title)
@@ -331,7 +388,7 @@ public class PlaybackService extends Service {
                 .setShowWhen(false)
                 .setOnlyAlertOnce(true)
                 .setOngoing(playing)
-                .setColor(0xFF0A84FF)
+                .setColor(ACCENT)
                 .setContentIntent(openAppIntent());
         if (art != null) b.setLargeIcon(art);
         b.addAction(android.R.drawable.ic_media_previous, "Previous", actionIntent(ACTION_PREV, 0));
@@ -343,6 +400,64 @@ public class PlaybackService extends Service {
                 .setMediaSession(session.getSessionToken())
                 .setShowActionsInCompactView(0, 1, 2);
         b.setStyle(style);
+
+        // Custom card with a visible seek bar and time labels.
+        String pkg = getPackageName();
+        long pos = displayPositionMs();
+        int progressInt = durationMs > 0 ? (int) Math.max(0, Math.min(1000, (pos * 1000L) / durationMs)) : 0;
+        String shownTitle = title.isEmpty() ? DEFAULT_TITLE : title;
+        int toggleIcon = playing ? R.drawable.ic_notif_pause : R.drawable.ic_notif_play;
+        PendingIntent openIt = openAppIntent();
+        PendingIntent prevIt = actionIntent(ACTION_PREV, 0);
+        PendingIntent toggleIt = actionIntent(ACTION_TOGGLE, 1);
+        PendingIntent nextIt = actionIntent(ACTION_NEXT, 2);
+
+        if (Build.VERSION.SDK_INT >= 24) {
+            RemoteViews big = new RemoteViews(pkg, R.layout.notification_player);
+            if (art != null) big.setImageViewBitmap(R.id.notif_art, art);
+            else big.setImageViewResource(R.id.notif_art, R.mipmap.ic_launcher);
+            big.setTextViewText(R.id.notif_title, shownTitle);
+            big.setTextViewText(R.id.notif_artist, artist);
+            if (cleanAlbum.isEmpty()) {
+                big.setViewVisibility(R.id.notif_album, View.GONE);
+            } else {
+                big.setViewVisibility(R.id.notif_album, View.VISIBLE);
+                big.setTextViewText(R.id.notif_album, cleanAlbum);
+            }
+            if (live) {
+                big.setViewVisibility(R.id.notif_seek_box, View.GONE);
+            } else {
+                big.setViewVisibility(R.id.notif_seek_box, View.VISIBLE);
+                big.setProgressBar(R.id.seek, 1000, progressInt, false);
+                big.setTextViewText(R.id.notif_cur, formatTime(pos));
+                big.setTextViewText(R.id.notif_dur, formatTime(durationMs));
+            }
+            big.setOnClickPendingIntent(R.id.notif_open, openIt);
+            big.setOnClickPendingIntent(R.id.notif_prev, prevIt);
+            big.setOnClickPendingIntent(R.id.notif_toggle, toggleIt);
+            big.setOnClickPendingIntent(R.id.notif_next, nextIt);
+            big.setImageViewResource(R.id.notif_toggle, toggleIcon);
+
+            RemoteViews small = new RemoteViews(pkg, R.layout.notification_player_compact);
+            if (art != null) small.setImageViewBitmap(R.id.notif_art_c, art);
+            else small.setImageViewResource(R.id.notif_art_c, R.mipmap.ic_launcher);
+            small.setTextViewText(R.id.notif_title_c, shownTitle);
+            small.setTextViewText(R.id.notif_artist_c, artist);
+            if (live) {
+                small.setViewVisibility(R.id.seek_c, View.GONE);
+            } else {
+                small.setViewVisibility(R.id.seek_c, View.VISIBLE);
+                small.setProgressBar(R.id.seek_c, 1000, progressInt, false);
+            }
+            small.setOnClickPendingIntent(R.id.notif_open_c, openIt);
+            small.setOnClickPendingIntent(R.id.notif_prev_c, prevIt);
+            small.setOnClickPendingIntent(R.id.notif_toggle_c, toggleIt);
+            small.setOnClickPendingIntent(R.id.notif_next_c, nextIt);
+            small.setImageViewResource(R.id.notif_toggle_c, toggleIcon);
+
+            b.setCustomContentView(small);
+            b.setCustomBigContentView(big);
+        }
         return b.build();
     }
 
@@ -393,6 +508,7 @@ public class PlaybackService extends Service {
             nm.notify(NOTIF_ID, buildNotification());
             shown = true;
             notifiedKey = buildNotifKey();
+            restartTick();
         } catch (Exception ignored) { }
     }
 

@@ -4,21 +4,25 @@
      an APK-only feature that uses the phone storage.
 */
 
-const VERSION = 'sonora-shell-v18';
+const VERSION = 'sonora-shell-v19';
 const AUDIO_CACHE = 'sonora-audio-v1';
 const KEY_PREFIX = '/__sonora_audio__/';
 const SHELL_ASSETS = [
   './index.html',
   './styles.css',
-  './js/app.js?v=11',
-  './js/api.js?v=11',
-  './js/player.js?v=11',
-  './js/dom.js?v=11',
-  './js/cache.js?v=11',
-  './js/account.js?v=11',
-  './js/youtube.js?v=11',
-  './js/ytplayer.js?v=11',
-  './js/lyrics.js?v=11',
+  './oauth/callback.html',
+  './js/app.js?v=12',
+  './js/api.js?v=12',
+  './js/player.js?v=12',
+  './js/dom.js?v=12',
+  './js/cache.js?v=12',
+  './js/account.js?v=12',
+  './js/youtube.js?v=12',
+  './js/ytplayer.js?v=12',
+  './js/lyrics.js?v=12',
+  './js/oauth.js?v=12',
+  './js/spotify.js?v=12',
+  './js/plugins.js?v=12',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

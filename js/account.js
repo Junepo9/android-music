@@ -3,7 +3,7 @@
    Google Drive app folder (appDataFolder). No Sonora server is needed.
    Sign-in is optional: the app works fully without it.
 */
-import { ensureToken, isSignedIn } from './youtube.js?v=11';
+import { ensureToken, isSignedIn } from './youtube.js?v=12';
 
 const LIKED_KEY = 'sonora:liked:v1';
 const RECENT_KEY = 'sonora:recent:v1';
@@ -11,6 +11,7 @@ const VOLUME_KEY = 'sonora:volume:v1';
 const AUTO_KEY = 'sonora:autosave:v1';
 const RECO_KEY = 'sonora:reco:v1';
 const META_KEY = 'sonora:sync:meta:v1';
+const PLUGIN_KEY = 'sonora:plugins:v1';
 const DRIVE_FILES = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const FILE_NAME = 'sonora-sync.json';
@@ -90,6 +91,33 @@ function localSettings() {
   return { volume, autosave };
 }
 
+function cleanPlugins(p) {
+  const o = p && typeof p === 'object' ? p : {};
+  const map = (m) => {
+    const out = {};
+    if (m && typeof m === 'object') {
+      for (const k of Object.keys(m).sort()) if (typeof m[k] === 'boolean') out[k] = m[k];
+    }
+    return out;
+  };
+  const order = Array.isArray(o.order) ? o.order.filter((x) => typeof x === 'string') : [];
+  return { installed: map(o.installed), enabled: map(o.enabled), order };
+}
+
+function readPlugins() {
+  return cleanPlugins(readJSON(PLUGIN_KEY, {}));
+}
+
+function mergePlugins(first, second) {
+  const a = cleanPlugins(first);
+  const b = cleanPlugins(second);
+  const installed = { ...b.installed, ...a.installed };
+  const enabled = { ...b.enabled, ...a.enabled };
+  const order = [];
+  for (const id of [...a.order, ...b.order]) if (!order.includes(id)) order.push(id);
+  return { installed, enabled, order };
+}
+
 /** Everything on this device that should follow the account. */
 export function collectLocal() {
   const liked = cleanList(readJSON(LIKED_KEY, []), 500);
@@ -103,6 +131,7 @@ export function collectLocal() {
     recent,
     recommendations,
     settings: localSettings(),
+    plugins: readPlugins(),
   };
 }
 
@@ -133,6 +162,7 @@ export function mergeData(local, remote) {
     recent: mergeList(first.recent, second && second.recent, 20),
     recommendations: mergeList(first.recommendations, second && second.recommendations, 30),
     settings: { volume, autosave },
+    plugins: mergePlugins(first.plugins, second && second.plugins),
   };
 }
 
@@ -145,6 +175,7 @@ function sameData(a, b) {
       volume: Math.round((Number(x && x.settings && x.settings.volume) || 0) * 100),
       autosave: !(x && x.settings && x.settings.autosave === false),
     },
+    plugins: cleanPlugins(x && x.plugins),
   });
   return JSON.stringify(slim(a)) === JSON.stringify(slim(b));
 }
@@ -153,6 +184,7 @@ function applyLocal(data) {
   writeJSON(LIKED_KEY, cleanList(data.liked, 500));
   writeJSON(RECENT_KEY, cleanList(data.recent, 20));
   writeJSON(RECO_KEY, cleanList(data.recommendations, 30));
+  writeJSON(PLUGIN_KEY, cleanPlugins(data.plugins));
   const s = data.settings || {};
   try {
     const volume = Number(s.volume);
