@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=12';
-import * as lyrics from './lyrics.js?v=12';
-import { Player } from './player.js?v=12';
-import * as cache from './cache.js?v=12';
+} from './api.js?v=13';
+import * as lyrics from './lyrics.js?v=13';
+import { Player } from './player.js?v=13';
+import * as cache from './cache.js?v=13';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -14,19 +14,19 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js?v=12';
+} from './youtube.js?v=13';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
-} from './spotify.js?v=12';
-import * as plugins from './plugins.js?v=12';
-import { canOpenExternal } from './oauth.js?v=12';
-import * as account from './account.js?v=12';
+} from './spotify.js?v=13';
+import * as plugins from './plugins.js?v=13';
+import { canOpenExternal } from './oauth.js?v=13';
+import * as account from './account.js?v=13';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=12';
+} from './dom.js?v=13';
 
 const $ = (id) => document.getElementById(id);
 
@@ -94,6 +94,38 @@ let prefetchedKey = '';
 let recoTimer = 0;
 let recoBuilding = false;
 let pluginsReloadTimer = 0;
+const LFM_KEY_STORE='sonora:lastfm:key:v1';
+function getLfmKey(){ try { return localStorage.getItem(LFM_KEY_STORE)||''; } catch { return ''; } }
+function setLfmKey(v){ try { if(v) localStorage.setItem(LFM_KEY_STORE,String(v).trim()); else localStorage.removeItem(LFM_KEY_STORE); } catch{} }
+async function mbLookup(title, artist) {
+  if (!plugins.isEnabled('musicbrainz')) return null;
+  const q = `recording:${String(title||'').trim()} AND artist:${String(artist||'').trim()}`;
+  try {
+    const res = await fetch('https://musicbrainz.org/ws/2/recording/?query=' + encodeURIComponent(q) + '&fmt=json&limit=5', {
+      headers: { 'Accept': 'application/json', 'User-Agent': 'AndroidsMusic/1.0.21 ( https://junepo9.github.io/android-music/ )' },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const rec = Array.isArray(data && data.recordings) ? data.recordings[0] : null;
+    if (!rec) return null;
+    const rel = Array.isArray(rec.releases) ? rec.releases[0] : null;
+    return { releaseId: rel ? String(rel.id || '') : '', title: String(rec.title || ''), artist: Array.isArray(rec['artist-credit']) ? rec['artist-credit'].map((a)=>a && a.name).filter(Boolean).join(', ') : '' };
+  } catch { return null; }
+}
+function coverArtUrl(releaseId) {
+  if (!plugins.isEnabled('coverart') || !releaseId) return null;
+  return `https://coverartarchive.org/release/${encodeURIComponent(releaseId)}/front-500`;
+}
+async function enrichArtwork(track) {
+  if (!track || track.artwork || !plugins.isEnabled('musicbrainz')) return track;
+  try {
+    const mb = await mbLookup(track.title, track.artist);
+    if (mb && mb.releaseId && plugins.isEnabled('coverart')) {
+      track.artwork = coverArtUrl(mb.releaseId);
+    }
+  } catch { /* ignore */ }
+  return track;
+}
 let pmReturnView = 'library';
 let pmDetailId = null;
 const spState = { loaded: false, loading: false, active: null, playlists: [], tracks: [] };
@@ -1480,6 +1512,13 @@ function closePlugins() {
   setView(pmReturnView || 'library');
 }
 
+function pluginStatusBadge(p) {
+  const st = p.status || 'active';
+  const label = st === 'coming-soon' ? 'Coming soon' : st === 'needs-key' ? 'Needs API key' : 'Active';
+  const cls = st === 'coming-soon' ? 'pm-badge amber' : st === 'needs-key' ? 'pm-badge blue' : 'pm-badge green';
+  return h('span', { class: cls, text: label });
+}
+
 function pluginRow(p, installedView) {
   const ico = h('span', { class: 'plug-ico', style: { background: p.color }, text: p.glyph });
   const text = h('div', { class: 'pm-text' },
@@ -1487,15 +1526,18 @@ function pluginRow(p, installedView) {
     h('span', { class: 'pm-sub', text: `${p.category} • ${p.author}${installedView && !p.enabled ? ' • Off' : ''}` })
   );
   const row = h('div', { class: 'pm-row' + (p.enabled ? '' : ' is-off'), dataset: { pluginId: p.id } },
-    h('button', { class: 'pm-main', type: 'button', onclick: () => openPluginDetail(p.id) }, ico, text)
+    h('button', { class: 'pm-main', type: 'button', onclick: () => openPluginDetail(p.id) }, ico, text, pluginStatusBadge(p))
   );
+  const comingSoon = p.status === 'coming-soon';
   if (installedView) {
     row.append(h('button', {
       class: 'icon-btn pm-act',
       type: 'button',
+      disabled: comingSoon,
       'aria-label': p.enabled ? (p.builtIn ? 'Disable ' + p.name : 'Remove ' + p.name) : 'Enable ' + p.name,
       onclick: (e) => {
         e.stopPropagation();
+        if (comingSoon) return;
         if (p.enabled) {
           plugins.uninstall(p.id);
           toast(p.builtIn ? p.name + ' turned off.' : p.name + ' removed.');
@@ -1509,7 +1551,9 @@ function pluginRow(p, installedView) {
     row.append(h('button', {
       class: 'pm-get',
       type: 'button',
+      disabled: comingSoon,
       onclick: () => {
+        if (comingSoon) return;
         plugins.install(p.id);
         toast(p.name + ' installed and on.');
       },
@@ -1563,7 +1607,9 @@ function renderPluginDetail(id) {
   $('pd-category').textContent = p.category;
   $('pd-author').textContent = p.author;
   $('pd-version').textContent = p.version;
-  $('pd-status').textContent = p.enabled ? 'Enabled' : (p.installed ? 'Disabled' : 'Not installed');
+  const st = p.status || 'active';
+  const statusLabel = st === 'coming-soon' ? 'Coming soon' : st === 'needs-key' ? 'Needs API key' : (p.enabled ? 'Enabled' : (p.installed ? 'Disabled' : 'Not installed'));
+  $('pd-status').textContent = statusLabel;
   $('pd-caps').textContent = (p.capabilities || []).join(', ') || 'None';
   const reqRow = $('pd-requires-row');
   if (reqRow) reqRow.hidden = !p.requiresSignIn;
@@ -1572,7 +1618,17 @@ function renderPluginDetail(id) {
     $('pd-requires').textContent = p.requiresSignIn + (signed ? ' (signed in)' : ' (not signed in yet)');
   }
   const toggle = $('pd-toggle');
-  if (toggle) { toggle.checked = p.enabled; toggle.disabled = !p.installed; }
+  if (toggle) { toggle.checked = p.enabled; toggle.disabled = !p.installed || st === 'coming-soon'; }
+
+  const keyRow = $('pd-key-row');
+  if (keyRow) {
+    const needsKey = st === 'needs-key' || p.id === 'lastfm';
+    keyRow.hidden = !needsKey;
+    if (needsKey) {
+      const inp = $('pd-key');
+      if (inp) inp.value = getLfmKey();
+    }
+  }
   const all = plugins.list();
   const idx = all.findIndex((x) => x.id === p.id);
   $('pd-up').disabled = idx <= 0;
@@ -2093,6 +2149,12 @@ function init() {
 
   /* Plugin Manager */
   $('open-plugins-btn').addEventListener('click', openPlugins);
+  const lfmSave=$('pd-key-save');
+  if (lfmSave) lfmSave.addEventListener('click', () => {
+    const v=($('pd-key')||{}).value||'';
+    setLfmKey(v);
+    toast(v?'Last.fm key saved.':'Last.fm key removed.');
+  });
   $('pm-back').addEventListener('click', closePlugins);
   $('pm-install-btn').addEventListener('click', () => {
     const head = $('pm-discover-head');
@@ -2171,6 +2233,7 @@ function init() {
   }, 30000);
 
   window.__sonora = {
+  mbLookup, coverArtUrl, enrichArtwork, getLfmKey, setLfmKey,
     player, state, cache, account, plugins,
     yt: { isSignedIn: ytIsSignedIn, getAccount: ytGetAccount, clientId: ytGetClientId, connect: ytConnect, disconnect: ytDisconnect },
     sp: { isSignedIn: spIsSignedIn, getAccount: spGetAccount, clientId: spGetClientId, connect: spConnect, disconnect: spDisconnect },

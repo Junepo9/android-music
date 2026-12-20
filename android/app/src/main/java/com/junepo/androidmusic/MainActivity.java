@@ -23,6 +23,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import com.junepo.androidmusic.browser.EmbeddedBrowserActivity;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -57,6 +58,7 @@ public class MainActivity extends Activity {
     private final Object lock = new Object();
     private volatile boolean pageReady = false;
     private String pendingOAuth = null;
+    private static final int REQ_AUTH_BROWSER = 4217;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -138,6 +140,23 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleOAuthIntent(intent);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_AUTH_BROWSER) return;
+        if (resultCode != RESULT_OK || data == null) return;
+        final String url = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_RESULT_URL);
+        if (url == null) return;
+        main.post(new Runnable() {
+            @Override public void run() {
+                if (wv != null) {
+                    String js = "window.handleNativeOAuthCallback && window.handleNativeOAuthCallback(" + JSONObject.quote(url) + ")";
+                    wv.evaluateJavascript(js, null);
+                }
+            }
+        });
     }
 
     private void handleOAuthIntent(Intent intent) {
@@ -448,6 +467,25 @@ public class MainActivity extends Activity {
                 return true;
             } catch (Exception e) {
                 Log.w(TAG, "openUrl failed", e);
+                return false;
+            }
+        }
+
+        /** Open the embedded browser for sign-in (Spotify, Deezer, plugins). */
+        @JavascriptInterface
+        public boolean openAuthBrowser(final String url, final String provider) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return false;
+            try {
+                final Intent i = new Intent(MainActivity.this, EmbeddedBrowserActivity.class);
+                i.putExtra(EmbeddedBrowserActivity.EXTRA_START_URL, url);
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        try { startActivityForResult(i, REQ_AUTH_BROWSER); } catch (Exception e) { Log.w(TAG, "openAuthBrowser failed", e); }
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                Log.w(TAG, "openAuthBrowser failed", e);
                 return false;
             }
         }

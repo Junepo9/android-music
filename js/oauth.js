@@ -13,6 +13,12 @@ export function canOpenExternal() {
     && !!(window.AndroidMusic && typeof window.AndroidMusic.openUrl === 'function');
 }
 
+/** True when the APK bridge can open the embedded browser. */
+export function canOpenEmbedded() {
+  return typeof window !== 'undefined'
+    && !!(window.AndroidMusic && typeof window.AndroidMusic.openAuthBrowser === 'function');
+}
+
 /** The redirect URL that Google and Spotify must allow. */
 export function callbackUrl() {
   try { return new URL('./oauth/callback.html', location.href).href; }
@@ -86,11 +92,22 @@ function ensureApkDispatcher() {
   }
 }
 
+/* The embedded browser result arrives through MainActivity at any time. Install one dispatcher. */
+function ensureEmbeddedDispatcher() {
+  if (typeof window === 'undefined') return;
+  if (!window.__androidEmbeddedOAuthPending) window.__androidEmbeddedOAuthPending = {};
+  if (!window.handleNativeOAuthCallback) {
+    window.handleNativeOAuthCallback = (href) => {
+      try { deliver(window.__androidEmbeddedOAuthPending, String(href || '')); } catch { /* ignore */ }
+    };
+  }
+}
+
 /**
  * Open the sign-in page and wait for the callback.
  * Resolves { code, state }, or rejects with an Error.
  */
-export function runAuth({ url, state, redirect, timeoutMs = 180000, popupName = 'sonora-auth' }) {
+export function runAuth({ url, state, redirect, timeoutMs = 180000, popupName = 'sonora-auth', embedded = false, provider = '' }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const done = (fn, value) => {
@@ -98,6 +115,35 @@ export function runAuth({ url, state, redirect, timeoutMs = 180000, popupName = 
       settled = true;
       fn(value);
     };
+
+    if (embedded && canOpenEmbedded()) {
+      ensureEmbeddedDispatcher();
+      const pending = window.__androidEmbeddedOAuthPending;
+      const entry = {
+        resolve: (v) => done(resolve, v),
+        reject: (e) => done(reject, e),
+        timer: 0,
+        cleanup: null,
+      };
+      entry.timer = setTimeout(() => {
+        if (pending[state]) delete pending[state];
+        done(reject, new Error('Sign-in took too long. Try again.'));
+      }, timeoutMs);
+      pending[state] = entry;
+      try {
+        const opened = window.AndroidMusic.openAuthBrowser(url, provider || '');
+        if (opened === false) {
+          delete pending[state];
+          clearTimeout(entry.timer);
+          done(reject, new Error('Could not open the browser. Try again.'));
+        }
+      } catch {
+        delete pending[state];
+        clearTimeout(entry.timer);
+        done(reject, new Error('Could not open the browser. Try again.'));
+      }
+      return;
+    }
 
     if (canOpenExternal()) {
       ensureApkDispatcher();

@@ -1208,3 +1208,10 @@ body.perf .np-bg { display: none; }
 .pd-rows > div { display: flex; justify-content: space-between; gap: 12px; }
 .pd-rows dt { color: var(--muted); font-size: 13px; }
 .pd-rows dd { margin: 0; font-size: 13px; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+
+/* Plugin status badges */
+.pm-badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; margin-left: 8px; white-space: nowrap; }
+.pm-badge.amber { background: rgba(255,184,0,.18); color: #ffb800; }
+.pm-badge.blue { background: rgba(77,163,255,.18); color: #4da3ff; }
+.pm-badge.green { background: rgba(47,158,143,.18); color: #2f9e8f; }
+.pm-row button[disabled] { opacity: .45; pointer-events: none; }
