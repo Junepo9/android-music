@@ -181,7 +181,7 @@ class EmbeddedBrowserActivity : Activity() {
             val u = android.net.Uri.parse(url)
             val host = u.host ?: ""
             val path = u.path ?: ""
-            if (host == "open.spotify.com" && (path == "/" || path == "/webplayer")) {
+            if (host == "open.spotify.com" && (path == "/" || path == "/webplayer" || path.startsWith("/intl-") || path == "")) {
                 if (spotifyHandled) return
                 spotifyHandled = true
                 // Flush cookies before reading them.
@@ -204,6 +204,9 @@ class EmbeddedBrowserActivity : Activity() {
                         con.setRequestProperty("Cookie", cookies)
                         con.setRequestProperty("User-Agent", MOBILE_CHROME_UA)
                         con.setRequestProperty("Accept", "application/json")
+                        con.setRequestProperty("app-platform", "WebPlayer")
+                        con.setRequestProperty("origin", "https://open.spotify.com")
+                        con.setRequestProperty("referer", "https://open.spotify.com/")
                         val code = con.responseCode
                         val stream = if (code in 200..299) con.inputStream else con.errorStream
                         val sb = StringBuilder()
@@ -246,7 +249,7 @@ class EmbeddedBrowserActivity : Activity() {
     private fun evaluateSpotifyFallback() {
         if (finished) return
         webView.evaluateJavascript(
-            "(function(){var tries=0;var max=18;function poll(){tries++;try{fetch('/get_access_token?reason=transport&productType=web_player',{credentials:'include'}).then(function(r){return r.json();}).then(function(d){if(d&&d.accessToken&&d.isAnonymous!==true){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken(JSON.stringify(d));}else if(tries<max){setTimeout(poll,700);}else{if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');}}).catch(function(e){if(tries<max)setTimeout(poll,700);else if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');});}catch(e){if(tries<max)setTimeout(poll,700);}}poll();})();",
+            "(function(){var tries=0;var max=18;function poll(){tries++;try{fetch('/get_access_token?reason=transport&productType=web_player',{credentials:'include',headers:{'accept':'application/json','app-platform':'WebPlayer','origin':'https://open.spotify.com','referer':'https://open.spotify.com/'}}).then(function(r){return r.json();}).then(function(d){if(d&&d.accessToken&&d.isAnonymous!==true){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken(JSON.stringify(d));}else if(tries<max){setTimeout(poll,700);}else{if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');}}).catch(function(e){if(tries<max)setTimeout(poll,700);else if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');});}catch(e){if(tries<max)setTimeout(poll,700);}}poll();})();",
             null
         )
     }

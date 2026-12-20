@@ -137,7 +137,35 @@
 
     <!-- LIBRARY -->
     <section id="view-library" class="view" aria-label="Library">
-      <header class="view-head"><h1>Library</h1></header>
+      <header class="lib-topbar">
+        <span class="brand-mark small"><svg><use href="#i-note"/></svg></span>
+        <span class="lib-topbar-title">Android's music</span>
+        <button class="icon-btn round" id="lib-menu-btn" type="button" aria-label="Menu"><svg><use href="#i-chevron-down"/></svg></button>
+      </header>
+      <div class="lib-filters">
+        <button class="chip is-active" type="button" data-libfilter="library">Library</button>
+        <button class="chip" type="button" data-libfilter="playlists">Playlists</button>
+        <button class="chip" type="button" data-libfilter="podcasts">Podcasts / Radio</button>
+      </div>
+      <div class="bento" id="lib-bento">
+        <div class="bento-card bento-large accent">
+          <svg><use href="#i-heart"/></svg>
+          <strong id="liked-count">0</strong>
+          <span>Liked songs</span>
+        </div>
+        <div class="bento-stack">
+          <div class="bento-card">Offline Downloaded</div>
+          <div class="bento-card">Cached Instant playback</div>
+        </div>
+        <div class="bento-card">Local Files On device</div>
+        <div class="bento-card">My Top 50 All time</div>
+      </div>
+      <div class="featured-card" id="featured-card">
+        <span class="badge">MOST PLAYED</span>
+        <strong>Featured</strong>
+        <span class="count">0 songs</span>
+        <button class="pill-btn">Play all</button>
+      </div>
 
       <div class="lib-card">
         <div class="lib-card-top">
@@ -426,19 +454,56 @@
           </div>
         </section>
         <section class="settings-section">
+          <h3>Diagnostics</h3>
+          <div id="diag-box" class="diag-box"></div>
+          <div class="yt-actions">
+            <button class="btn ghost" id="diag-copy" type="button">Copy diagnostics</button>
+            <button class="btn ghost" id="diag-export" type="button">Export log</button>
+            <button class="btn ghost" id="diag-clear" type="button">Clear log</button>
+          </div>
+        </section>
+        <section class="settings-section">
           <h3>About</h3>
-          <p class="hint">Android's music v1.0.23</p>
+          <p class="hint">Android's music v1.0.27</p>
         </section>
       </div>
     </div>
   </div>
 
+  <div id="lib-menu-sheet" class="sheet" hidden>
+    <div class="sheet-scrim" id="lib-menu-scrim"></div>
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-label="Menu">
+      <div class="sheet-head"><strong>Menu</strong><button class="icon-btn" id="lib-menu-close" type="button"><svg><use href="#i-x"/></svg></button></div>
+      <div class="menu-list">
+        <button class="menu-item" type="button">Profile</button>
+        <button class="menu-item" type="button">New releases</button>
+        <button class="menu-item" type="button">News from Developers</button>
+        <button class="menu-item" type="button">History</button>
+        <button class="menu-item" type="button" id="lib-menu-settings">Settings</button>
+      </div>
+    </div>
+  </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </div>
 
 <input type="file" id="file-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" multiple hidden>
 <input type="file" id="folder-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" webkitdirectory multiple hidden>
 
-<script type="module" src="js/app.js?v=19"></script>
+  <script>
+    (function(){try{
+      var c=localStorage.getItem('sonora:lowend:v1')||'auto';
+      var on=c==='on';
+      if(c==='auto'){
+        try{
+          if((navigator.hardwareConcurrency||8)<=4)on=true;
+          if(navigator.deviceMemory&&navigator.deviceMemory<=3)on=true;
+          if(navigator.connection&&navigator.connection.saveData)on=true;
+          if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)on=true;
+        }catch(e){}
+      }
+      if(on){document.documentElement.classList.add('low-end-mode');}
+    }catch(e){}})();
+  </script>
+  <script type="module" src="js/app.js?v=20"></script>
 </body>
 </html>

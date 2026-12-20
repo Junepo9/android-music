@@ -804,6 +804,12 @@ public class MainActivity extends Activity {
 
 
     @JavascriptInterface
+    public String getLastError() {
+        try { return getSharedPreferences("diag", MODE_PRIVATE).getString("lastNotifError", ""); }
+        catch (Exception e) { return ""; }
+    }
+
+    @JavascriptInterface
     public String spotifyGetAccessToken(final String cookie) {
         try {
             String c = cookie == null ? "" : cookie;
@@ -815,6 +821,9 @@ public class MainActivity extends Activity {
             con.setRequestProperty("Cookie", c);
             con.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
             con.setRequestProperty("Accept", "application/json");
+            con.setRequestProperty("app-platform", "WebPlayer");
+            con.setRequestProperty("origin", "https://open.spotify.com");
+            con.setRequestProperty("referer", "https://open.spotify.com/");
             int code = con.getResponseCode();
             java.io.InputStream is = (code >= 200 && code < 300) ? con.getInputStream() : con.getErrorStream();
             StringBuilder sb = new StringBuilder();

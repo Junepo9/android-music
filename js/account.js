@@ -3,7 +3,7 @@
    Google Drive app folder (appDataFolder). No Sonora server is needed.
    Sign-in is optional: the app works fully without it.
 */
-import { ensureToken, isSignedIn, getToken, isEmbeddedSignedIn, fetchLikedVideos as ytFetchLikedVideos } from './youtube.js?v=19';
+import { ensureToken, isSignedIn, getToken, isEmbeddedSignedIn, fetchLikedVideos as ytFetchLikedVideos } from './youtube.js?v=20';
 
 const LIKED_KEY = 'sonora:liked:v1';
 const RECENT_KEY = 'sonora:recent:v1';
@@ -296,6 +296,7 @@ export async function syncNow() {
           }
           writeJSON(LIKED_KEY, merged.slice(0, 500));
           count = liked.length;
+          try { localStorage.setItem('sonora:diag:ytmliked', String(count)); } catch { /* ignore */ }
         }
       } catch (err) {
         const msg = (err && err.message) || 'YouTube session expired. Re-link in Library.';

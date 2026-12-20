@@ -3,13 +3,13 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=19';
-import * as lyrics from './lyrics.js?v=19';
-import { Player } from './player.js?v=19';
-import * as cache from './cache.js?v=19';
+} from './api.js?v=20';
+import * as lyrics from './lyrics.js?v=20';
+import { Player } from './player.js?v=20';
+import * as cache from './cache.js?v=20';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
-  getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
+  getAccount as ytGetAccount, isSignedIn as ytIsSignedIn, isEmbeddedSignedIn as ytIsEmbeddedSignedIn,
   connect as ytConnect, disconnect as ytDisconnect, popularYouTube,
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
@@ -17,20 +17,20 @@ import {
   setEmbeddedCookies as ytSetEmbeddedCookies,
   validateSession as ytValidateSession,
   fetchLikedVideos as ytFetchLikedVideos,
-} from './youtube.js?v=19';
+} from './youtube.js?v=20';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
   signInWithToken as spSignInWithToken,
-} from './spotify.js?v=19';
-import * as plugins from './plugins.js?v=19';
-import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=19';
-import * as account from './account.js?v=19';
+} from './spotify.js?v=20';
+import * as plugins from './plugins.js?v=20';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=20';
+import * as account from './account.js?v=20';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=19';
+} from './dom.js?v=20';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1188,6 +1188,7 @@ async function onAccountSignIn(loginHint = '') {
   const btn = $('g-continue');
   btn.disabled = true;
   $('g-continue-label').textContent = 'Waiting for Google…';
+  try { window.diagLog && window.diagLog('Google sign-in started'); } catch { /* ignore */ }
   try {
     if (canOpenEmbedded()) {
       const payload = await openEmbeddedLogin('google', 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F');
@@ -1197,6 +1198,8 @@ async function onAccountSignIn(loginHint = '') {
       const ok = await ytValidateSession(cookies);
       if (!ok) throw new Error('Google session could not be verified. Try again.');
       ytSetEmbeddedCookies(cookies);
+      try { localStorage.setItem('sonora:diag:google', 'linked'); } catch { /* ignore */ }
+      try { window.diagLog && window.diagLog('Google sign-in: cookies set, validated'); } catch { /* ignore */ }
       resetYTState();
       renderAccount();
       toast('Signed in. Your music is linked.');
@@ -1217,6 +1220,7 @@ async function onAccountSignIn(loginHint = '') {
     else if (res && res.error) toast('Signed in. Sync problem: ' + res.error);
     else toast('Signed in.');
   } catch (err) {
+    try { window.diagLog && window.diagLog('Google sign-in failed: ' + ((err && err.message) || '')); } catch { /* ignore */ }
     toast((err && err.message) || 'Could not sign in.');
   } finally {
     btn.disabled = false;
@@ -1534,6 +1538,7 @@ async function onSpotifySignIn() {
   const btn = $('s-continue');
   btn.disabled = true;
   $('s-continue-label').textContent = 'Waiting for Spotify…';
+  try { window.diagLog && window.diagLog('Spotify sign-in started'); } catch { /* ignore */ }
   try {
     const hasClient = !!spGetClientId();
     // Zero-config embedded login is the primary path when no Client ID is set.
@@ -1543,12 +1548,15 @@ async function onSpotifySignIn() {
         if (payload && payload.cancelled) throw new Error('Sign-in was cancelled.');
         if (payload && payload.error) throw new Error(String(payload.error));
         const accessToken = (payload && (payload.accessToken || payload.token)) || '';
+        try { window.diagLog && window.diagLog('Spotify embedded token: ' + (accessToken ? 'received' : 'missing')); } catch { /* ignore */ }
         if (!accessToken) throw new Error('Spotify did not return a token. Try again.');
         await spSignInWithToken(payload);
         resetSpotifyState();
         renderAccount();
         loadSpotifyPlaylists();
-        toast('Signed in with Spotify.');
+        try { localStorage.setItem('sonora:diag:spotify', 'linked'); } catch { /* ignore */ }
+      try { window.diagLog && window.diagLog('Spotify linked'); } catch { /* ignore */ }
+      toast('Signed in with Spotify.');
         return;
       }
       toast('Spotify sign-in needs the web version. Open this site in a browser to sign in.');
@@ -1560,6 +1568,8 @@ async function onSpotifySignIn() {
       resetSpotifyState();
       renderAccount();
       loadSpotifyPlaylists();
+      try { localStorage.setItem('sonora:diag:spotify', 'linked'); } catch { /* ignore */ }
+      try { window.diagLog && window.diagLog('Spotify linked'); } catch { /* ignore */ }
       toast('Signed in with Spotify.');
       return;
     }
@@ -1573,6 +1583,8 @@ async function onSpotifySignIn() {
       resetSpotifyState();
       renderAccount();
       loadSpotifyPlaylists();
+      try { localStorage.setItem('sonora:diag:spotify', 'linked'); } catch { /* ignore */ }
+      try { window.diagLog && window.diagLog('Spotify linked'); } catch { /* ignore */ }
       toast('Signed in with Spotify.');
       return;
     }
@@ -1582,6 +1594,7 @@ async function onSpotifySignIn() {
     loadSpotifyPlaylists();
     toast('Signed in with Spotify.');
   } catch (err) {
+    try { window.diagLog && window.diagLog('Spotify sign-in failed: ' + ((err && err.message) || '')); } catch { /* ignore */ }
     toast((err && err.message) || 'Could not sign in with Spotify.');
   } finally {
     btn.disabled = false;
@@ -2199,6 +2212,17 @@ function init() {
   const settingsGoAccounts = $('settings-go-accounts');
   if (settingsGoAccounts) settingsGoAccounts.addEventListener('click', () => { closeSettings(); setView('library'); });
   const settingsOpenPlugins = $('settings-open-plugins');
+  const libMenuBtn = $('lib-menu-btn');
+  const libMenuSheet = $('lib-menu-sheet');
+  function openLibMenu() { if (libMenuSheet) libMenuSheet.hidden = false; }
+  function closeLibMenu() { if (libMenuSheet) libMenuSheet.hidden = true; }
+  if (libMenuBtn) libMenuBtn.addEventListener('click', openLibMenu);
+  const libMenuScrim = $('lib-menu-scrim');
+  if (libMenuScrim) libMenuScrim.addEventListener('click', closeLibMenu);
+  const libMenuClose = $('lib-menu-close');
+  if (libMenuClose) libMenuClose.addEventListener('click', closeLibMenu);
+  const libMenuSettings = $('lib-menu-settings');
+  if (libMenuSettings) libMenuSettings.addEventListener('click', () => { closeLibMenu(); openSettings(); });
   if (settingsOpenPlugins) settingsOpenPlugins.addEventListener('click', () => { closeSettings(); openPlugins(); });
 
   /* Settings */
@@ -2254,6 +2278,7 @@ function init() {
   function applyLowEndMode() {
     const on = lowEndShouldBeOn();
     document.body.classList.toggle('low-end-mode', on);
+    document.documentElement.classList.toggle('low-end-mode', on);
     // keep legacy perf class in sync
     document.body.classList.toggle('perf', on || (localStorage.getItem('sonora:perf:v1') === '1'));
     const status = $('lowend-status');
@@ -2268,6 +2293,60 @@ function init() {
     applyLowEndMode();
     toast(lowEndShouldBeOn() ? 'Low-end mode on.' : 'Low-end mode off.');
   });
+
+  /* Diagnostics */
+  const DIAG_KEY = 'sonora:diag:log:v1';
+  function diagRead() { try { return JSON.parse(localStorage.getItem(DIAG_KEY) || '[]'); } catch { return []; } }
+  function diagWrite(arr) { try { localStorage.setItem(DIAG_KEY, JSON.stringify(arr.slice(-50))); } catch { /* ignore */ } }
+  window.diagLog = function (msg) {
+    try {
+      const arr = diagRead();
+      arr.push(new Date().toISOString() + ' ' + String(msg || ''));
+      diagWrite(arr);
+      renderDiag();
+    } catch { /* ignore */ }
+  };
+  function renderDiag() {
+    const box = $('diag-box');
+    if (!box) return;
+    const gIn = ytIsSignedIn();
+    const sIn = spIsSignedIn();
+    const embedded = ytIsEmbeddedSignedIn();
+    const lastNotif = (window.AndroidMusic && typeof window.AndroidMusic.getLastError === 'function') ? window.AndroidMusic.getLastError() : '';
+    const lowActive = document.body.classList.contains('low-end-mode');
+    const ytmLiked = localStorage.getItem('sonora:diag:ytmliked') || 'n/a';
+    const spStatus = localStorage.getItem('sonora:diag:spotify') || 'n/a';
+    const lines = [];
+    lines.push('Version: 1.0.27');
+    lines.push('Google/YTM linked: ' + (gIn ? 'yes' : 'no') + ' (embedded=' + (embedded ? 'yes' : 'no') + ')');
+    lines.push('Spotify linked: ' + (sIn ? 'yes' : 'no'));
+    lines.push('Low-end active: ' + (lowActive ? 'yes' : 'no'));
+    lines.push('Last notification error: ' + (lastNotif || 'none'));
+    lines.push('Last Spotify auth: ' + spStatus);
+    lines.push('Last YTM liked count: ' + ytmLiked);
+    lines.push('--- log (' + diagRead().length + ' lines) ---');
+    for (const l of diagRead()) lines.push(l);
+    box.textContent = lines.join('\n');
+  }
+  const diagCopy = $('diag-copy');
+  if (diagCopy) diagCopy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('diag-box').textContent || ''); toast('Diagnostics copied.'); }
+    catch { toast('Could not copy. Select the text manually.'); }
+  });
+  const diagExport = $('diag-export');
+  if (diagExport) diagExport.addEventListener('click', () => {
+    try {
+      const blob = new Blob([($('diag-box').textContent || '')], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'sonora-diagnostics.txt';
+      document.body.appendChild(a); a.click(); a.remove();
+      URL.revokeObjectURL(url);
+    } catch { toast('Export failed.'); }
+  });
+  const diagClear = $('diag-clear');
+  if (diagClear) diagClear.addEventListener('click', () => { diagWrite([]); renderDiag(); toast('Log cleared.'); });
+  renderDiag();
 
   /* Accounts & Sign-In (Google, Spotify) */
   $('home-signin').addEventListener('click', goYouTubeSetup);

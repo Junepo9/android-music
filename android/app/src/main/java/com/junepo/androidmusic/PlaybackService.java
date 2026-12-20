@@ -218,6 +218,9 @@ public class PlaybackService extends Service {
                 }
             } catch (Exception e) {
                 Log.w(TAG, "notification update failed", e);
+                try {
+                    getSharedPreferences("diag", Context.MODE_PRIVATE).edit().putString("lastNotifError", String.valueOf(e)).apply();
+                } catch (Throwable ignored) { }
             }
             restartTick();
         }
@@ -465,6 +468,7 @@ public class PlaybackService extends Service {
         return b.build();
         } catch (Throwable e) {
             Log.w(TAG, "buildNotification failed", e);
+            try { getSharedPreferences("diag", Context.MODE_PRIVATE).edit().putString("lastNotifError", String.valueOf(e)).apply(); } catch (Throwable ignored) { }
             try {
                 Notification.Builder fb = Build.VERSION.SDK_INT >= 26
                         ? new Notification.Builder(this, CHANNEL_ID)
