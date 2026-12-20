@@ -5,8 +5,8 @@
    YouTube). The Spotify Web Playback SDK is not used (it does not work for free
    accounts or inside a WebView).
 */
-import { cleanText } from './api.js?v=22';
-import { callbackUrl, makePkce, randomToken, runAuth, canOpenExternal } from './oauth.js?v=22';
+import { cleanText } from './api.js?v=23';
+import { callbackUrl, makePkce, randomToken, runAuth, canOpenExternal } from './oauth.js?v=23';
 
 // Default Spotify Client ID. Register an app at https://developer.spotify.com/dashboard
 // and paste its Client ID here. No Client ID paste UI is shipped.
@@ -279,8 +279,20 @@ export async function signInWithToken(payload) {
   const expiresIn = expiresAt > Date.now()
     ? Math.max(60, Math.round((expiresAt - Date.now()) / 1000))
     : 3600;
-  const profile = await fetchProfile(accessToken);
-  if (!profile) throw new Error('Could not read your Spotify profile (HTTP status check failed). Try again.');
+  let profile = null;
+  if (payload && typeof payload === 'object' && (payload.profileId || payload.profileName || payload.profileEmail)) {
+    const id = String(payload.profileId || '').trim();
+    if (id) {
+      profile = {
+        id,
+        name: String(payload.profileName || id),
+        email: String(payload.profileEmail || ''),
+        picture: String(payload.profileImage || ''),
+      };
+    }
+  }
+  if (!profile) profile = await fetchProfile(accessToken);
+  if (!profile || !profile.id) throw new Error('Could not read your Spotify profile (HTTP status check failed). Try again.');
   const rec = storeToken(accessToken, expiresIn, SCOPES, profile, '');
   if (clientId) rec.client_id = clientId;
   if (clientToken) rec.client_token = clientToken;

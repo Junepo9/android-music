@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private File musicDir;
     private final Object lock = new Object();
+    private final Map<String, String> audioCache = new HashMap<>();
     private volatile boolean pageReady = false;
     private String pendingOAuth = null;
     private static final int REQ_AUTH_BROWSER = 4217;
@@ -221,6 +222,10 @@ public class MainActivity extends Activity {
                                 if (lj.has("sp_key")) o.put("sp_key", lj.optString("sp_key"));
                                 if (lj.has("clientToken")) o.put("clientToken", lj.optString("clientToken"));
                                 if (lj.has("expirationTimestampMs")) o.put("expiresAt", lj.optLong("expirationTimestampMs"));
+                                if (lj.has("profileId")) o.put("profileId", lj.optString("profileId"));
+                                if (lj.has("profileName")) o.put("profileName", lj.optString("profileName"));
+                                if (lj.has("profileEmail")) o.put("profileEmail", lj.optString("profileEmail"));
+                                if (lj.has("profileImage")) o.put("profileImage", lj.optString("profileImage"));
                             } catch (Throwable ignored2) { o.put("loginJson", loginJson); }
                         }
                         // also pass through client_id / expires_at extras if present
@@ -696,6 +701,212 @@ public class MainActivity extends Activity {
                 return "{\"error\":\"" + (e.getMessage() == null ? "fetch failed" : e.getMessage().replace("\"", "\\\"")) + "\"}";
             }
         }
+    }
+
+    /* ---------- YouTube audio-only stream resolution (no video stream/page) ---------- */
+
+    private String httpText(String method, String url, String body, String ua, Map<String, String> headers, int timeoutMs) {
+        HttpURLConnection con = null;
+        try {
+            con = (HttpURLConnection) new URL(url).openConnection();
+            con.setRequestMethod(method);
+            con.setConnectTimeout(timeoutMs);
+            con.setReadTimeout(timeoutMs);
+            con.setInstanceFollowRedirects(true);
+            if (ua != null) con.setRequestProperty("User-Agent", ua);
+            con.setRequestProperty("Accept", "application/json");
+            if (headers != null) {
+                for (Map.Entry<String, String> e : headers.entrySet()) con.setRequestProperty(e.getKey(), e.getValue());
+            }
+            if (body != null) {
+                con.setDoOutput(true);
+                con.setRequestProperty("Content-Type", "application/json");
+                byte[] b = body.getBytes(StandardCharsets.UTF_8);
+                OutputStream os = con.getOutputStream();
+                os.write(b); os.flush(); os.close();
+            }
+            int code = con.getResponseCode();
+            InputStream is = (code >= 200 && code < 300) ? con.getInputStream() : con.getErrorStream();
+            StringBuilder sb = new StringBuilder();
+            if (is != null) {
+                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(is, StandardCharsets.UTF_8));
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+            }
+            if (code < 200 || code >= 300 || sb.length() == 0) return null;
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (con != null) con.disconnect();
+        }
+    }
+
+    private String xmlEscape(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ");
+    }
+
+    private String audioJson(String url, String mime, long bitrate, String source) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("url", url == null ? "" : url);
+            o.put("mimeType", mime == null || mime.isEmpty() ? "audio/mp4" : mime);
+            o.put("bitrate", bitrate);
+            o.put("source", source == null ? "Audio" : source);
+            return o.toString();
+        } catch (Exception e) {
+            return "{\"error\":\"json\"}";
+        }
+    }
+
+    private String pickAudioFromArray(JSONArray arr, String source, boolean typeField) {
+        if (arr == null) return null;
+        String bestUrl = null, bestMime = null;
+        double bestScore = -1;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject f = arr.optJSONObject(i);
+            if (f == null) continue;
+            String mime = typeField ? f.optString("type", "") : f.optString("mimeType", "");
+            if (mime == null || !mime.toLowerCase().startsWith("audio/")) continue;
+            String url = f.optString("url", "");
+            if (url.isEmpty()) {
+                String cipher = f.optString("signatureCipher", f.optString("cipher", ""));
+                if (!cipher.isEmpty()) {
+                    try {
+                        String[] pairs = cipher.split("&");
+                        String cu = "", cs = "";
+                        for (String p : pairs) {
+                            if (p.startsWith("url=")) cu = Uri.decode(p.substring(4));
+                            else if (p.startsWith("s=")) cs = Uri.decode(p.substring(2));
+                        }
+                        if (!cu.isEmpty()) url = cu + (cs.isEmpty() ? "" : "&signature=" + Uri.encode(cs));
+                    } catch (Exception ignored) { }
+                }
+            }
+            if (url.isEmpty()) continue;
+            double br = f.optDouble("bitrate", f.optDouble("averageBitrate", 0));
+            double score = br > 0 ? br : 128000;
+            // Prefer opus/webm slightly at similar bitrate.
+            if (mime.toLowerCase().contains("opus") || mime.toLowerCase().contains("webm")) score *= 0.98;
+            if (score > bestScore) { bestScore = score; bestUrl = url; bestMime = mime; }
+        }
+        if (bestUrl == null) return null;
+        return audioJson(bestUrl, bestMime, bestScore > 0 ? Math.round(bestScore) : 0, source);
+    }
+
+    private String innerTubeAudio(String videoId) {
+        // Audio-friendly clients. ANDROID_VR serves direct signed audio URLs without
+        // cipher decoding or PO token; the others are fallbacks (all cookie-free).
+        String[] names = {"ANDROID_VR", "ANDROID", "IOS_PRODUCER"};
+        String[] versions = {"1.65.10", "21.26.364", "0.147.945"};
+        String[] clientIds = {"28", "3", "5"};
+        String[] uas = {
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12; en_US) gzip",
+            "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+            "com.google.ios.youtube/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X; en_US)"
+        };
+        String endpoint = "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8&prettyPrint=false";
+        for (int i = 0; i < names.length; i++) {
+            try {
+                JSONObject client = new JSONObject();
+                client.put("clientName", names[i]);
+                client.put("clientVersion", versions[i]);
+                client.put("hl", "en");
+                client.put("gl", "US");
+                if ("ANDROID_VR".equals(names[i])) {
+                    client.put("deviceMake", "Oculus");
+                    client.put("deviceModel", "Quest 3");
+                    client.put("androidSdkVersion", 32);
+                    client.put("osName", "Android");
+                    client.put("osVersion", "12L");
+                } else if ("ANDROID".equals(names[i])) {
+                    client.put("androidSdkVersion", 30);
+                    client.put("osName", "Android");
+                    client.put("osVersion", "11");
+                } else {
+                    client.put("deviceMake", "Apple");
+                    client.put("deviceModel", "iPhone16,2");
+                    client.put("osName", "iPhone");
+                    client.put("osVersion", "18.3.2.22D82");
+                }
+                JSONObject ctx = new JSONObject();
+                ctx.put("client", client);
+                JSONObject body = new JSONObject();
+                body.put("context", ctx);
+                body.put("videoId", videoId);
+                body.put("contentCheckOk", true);
+                body.put("racyCheckOk", true);
+                Map<String, String> headers = new HashMap<>();
+                headers.put("X-YouTube-Client-Name", clientIds[i]);
+                headers.put("X-YouTube-Client-Version", versions[i]);
+                headers.put("Accept-Language", "en-US,en;q=0.9");
+                String txt = httpText("POST", endpoint, body.toString(), uas[i], headers, 7000);
+                if (txt == null) continue;
+                JSONObject data = new JSONObject(txt);
+                JSONObject streaming = data.optJSONObject("streamingData");
+                if (streaming == null) continue;
+                // Ignore video formats and adPlacements/adSlots; use audio-only adaptive formats.
+                String pick = pickAudioFromArray(streaming.optJSONArray("adaptiveFormats"), "InnerTube", false);
+                if (pick != null) return pick;
+            } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
+    private String pipedAudio(String videoId) {
+        String[] bases = {
+            "https://pipedapi.kavin.rocks", "https://pipedapi.adminforge.de", "https://pipedapi.leptons.xyz",
+            "https://pipedapi.ducks.party"
+        };
+        for (String base : bases) {
+            try {
+                String txt = httpText("GET", base + "/streams/" + Uri.encode(videoId), null, "Mozilla/5.0", null, 4500);
+                if (txt == null) continue;
+                JSONObject data = new JSONObject(txt);
+                JSONArray streams = data.optJSONArray("audioStreams");
+                if (streams == null) streams = data.optJSONArray("audio_streams");
+                String pick = pickAudioFromArray(streams, "Piped", false);
+                if (pick != null) return pick;
+            } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
+    private String invidiousAudio(String videoId) {
+        String[] bases = {
+            "https://inv.nadeko.net", "https://invidious.nerdvpn.de", "https://yewtu.be",
+            "https://invidious.f5.si"
+        };
+        for (String base : bases) {
+            try {
+                String txt = httpText("GET", base + "/api/v1/videos/" + Uri.encode(videoId), null, "Mozilla/5.0", null, 4500);
+                if (txt == null) continue;
+                JSONObject data = new JSONObject(txt);
+                JSONArray formats = data.optJSONArray("adaptiveFormats");
+                String pick = pickAudioFromArray(formats, "Invidious", true);
+                if (pick != null) return pick;
+            } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
+    @JavascriptInterface
+    public String resolveYouTubeAudio(final String videoId) {
+        String id = videoId == null ? "" : videoId.trim();
+        if (!id.matches("[a-zA-Z0-9_-]{11}")) return "{\"error\":\"bad id\"}";
+        synchronized (audioCache) {
+            if (audioCache.containsKey(id)) return audioCache.get(id);
+        }
+        String out = innerTubeAudio(id);
+        if (out == null) out = pipedAudio(id);
+        if (out == null) out = invidiousAudio(id);
+        if (out == null) out = "{\"error\":\"no audio stream\"}";
+        synchronized (audioCache) {
+            if (audioCache.size() > 60) audioCache.clear();
+            audioCache.put(id, out);
+        }
+        return out;
     }
 
     private String extFor(String mime, String url) {

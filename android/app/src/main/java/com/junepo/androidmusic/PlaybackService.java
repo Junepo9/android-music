@@ -577,7 +577,7 @@ public class PlaybackService extends Service {
 
             int sample = 1;
             int max = Math.max(bounds.outWidth, bounds.outHeight);
-            while (max / sample > 256) sample *= 2;
+            while (max / sample > 128) sample *= 2;
 
             con = (HttpURLConnection) new URL(url).openConnection();
             con.setInstanceFollowRedirects(true);
@@ -591,13 +591,13 @@ public class PlaybackService extends Service {
             opts.inSampleSize = sample;
             Bitmap decoded = BitmapFactory.decodeStream(in, null, opts);
             if (decoded == null) return null;
-            // Hard cap: never hand a bitmap larger than 256x256 to MediaMetadata /
-            // the notification (avoids TransactionTooLargeException on some phones).
+            // Hard cap: never hand a bitmap larger than 128x128 to MediaMetadata /
+            // the notification (avoids TransactionTooLargeException and saves memory).
             int w = decoded.getWidth();
             int h = decoded.getHeight();
             int maxDim = Math.max(w, h);
-            if (maxDim > 256) {
-                float scale = 256f / (float) maxDim;
+            if (maxDim > 128) {
+                float scale = 128f / (float) maxDim;
                 int nw = Math.max(1, Math.round(w * scale));
                 int nh = Math.max(1, Math.round(h * scale));
                 Bitmap scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true);

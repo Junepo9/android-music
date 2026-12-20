@@ -321,6 +321,7 @@
 
   <!-- TAB BAR -->
   <nav class="tabbar" aria-label="Main">
+    <span id="tab-indicator" class="tab-indicator" aria-hidden="true"></span>
     <button class="tab is-active" type="button" data-view="home"><svg><use href="#i-home"/></svg><span>Home</span></button>
     <button class="tab" type="button" data-view="search"><svg><use href="#i-search"/></svg><span>Search</span></button>
     <button class="tab" type="button" data-view="library"><svg><use href="#i-library"/></svg><span>Library</span></button>
@@ -422,6 +423,14 @@
       <div class="settings-body">
         <section class="settings-section">
           <h3>Performance</h3>
+          <label class="field"><span>Glass quality</span>
+            <select id="glass-quality" class="settings-select">
+              <option value="full">Full</option>
+              <option value="auto" selected>Auto</option>
+              <option value="lite">Lite (no blur)</option>
+            </select>
+          </label>
+          <p class="hint">Auto uses Full glass on fast phones and Lite glass on low-end phones. Lite removes all blur and heavy effects.</p>
           <label class="field"><span>Low-end device mode</span>
             <select id="lowend-mode" class="settings-select">
               <option value="auto">Auto (recommended)</option>
@@ -464,8 +473,9 @@
           </div>
         </section>
         <section class="settings-section">
-          <h3>About</h3>
-          <p class="hint">Android's music v1.0.29</p>
+          <h3>About / Credits</h3>
+          <p class="hint">Android's music v1.0.30</p>
+          <p class="hint">Beta tester: JamesBryan00 , Creator:Junep09</p>
         </section>
       </div>
     </div>
@@ -496,15 +506,22 @@
       var on=c==='on';
       if(c==='auto'){
         try{
-          if((navigator.hardwareConcurrency||8)<=4)on=true;
-          if(navigator.deviceMemory&&navigator.deviceMemory<=3)on=true;
+          if(navigator.hardwareConcurrency&&navigator.hardwareConcurrency<=4)on=true;
+          if(navigator.deviceMemory&&navigator.deviceMemory<=4)on=true;
           if(navigator.connection&&navigator.connection.saveData)on=true;
           if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)on=true;
+          if(localStorage.getItem('sonora:lowend:fpslow')==='1')on=true;
         }catch(e){}
       }
       if(on){document.documentElement.classList.add('low-end-mode');}
+      var g=localStorage.getItem('sonora:glass:v1')||'auto';
+      if(on||g==='lite'||(g==='auto'&&on)){
+        document.documentElement.classList.add('glass-lite');
+      }else if(g==='full'){
+        document.documentElement.classList.add('glass-full');
+      }
     }catch(e){}})();
   </script>
-  <script type="module" src="js/app.js?v=22"></script>
+  <script type="module" src="js/app.js?v=23"></script>
 </body>
 </html>

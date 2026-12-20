@@ -1,4 +1,4 @@
-/* Sonora — online music sources.
+/* Sonora — online music sources. v1.0.30 canonical + audio-only helpers.
    - Deezer charts: current popular songs (global and by genre), 30-second previews, no key needed.
    - Apple Music charts (iTunes RSS / Search): backup for popular songs, 30-second previews, no key.
    - Audius: free music streaming, no key needed (search).
@@ -424,19 +424,150 @@ export async function radioSearch(query, limit = 30, signal) {
 const PIPED_INSTANCES = [
   'https://pipedapi.kavin.rocks',
   'https://pipedapi.adminforge.de',
+  'https://pipedapi.leptons.xyz',
+  'https://pipedapi.drgns.space',
+  'https://api.piped.yt',
+  'https://pipedapi.ducks.party',
 ];
 const INVIDIOUS_INSTANCES = [
   'https://inv.nadeko.net',
   'https://invidious.nerdvpn.de',
+  'https://iv.melmac.space',
+  'https://invidious.privacyredirect.com',
+  'https://invidious.f5.si',
+  'https://inv.tux.pizza',
 ];
 
-function pickAudioStream(streams) {
-  if (!Array.isArray(streams) || !streams.length) return '';
-  const audio = streams.filter((s) => s && s.url);
-  if (!audio.length) return '';
-  audio.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
-  const opus = audio.find((s) => /opus/i.test(String(s.mimeType || s.type || '')));
-  return (opus || audio[0]).url;
+function videoIdFrom(item) {
+  if (!item) return '';
+  const raw = String(item.url || item.id || item.videoId || '');
+  if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return raw;
+  try {
+    const u = new URL(raw, 'https://www.youtube.com');
+    const v = u.searchParams.get('v');
+    if (v) return v;
+    const last = u.pathname.split('/').filter(Boolean).pop() || '';
+    if (/^[a-zA-Z0-9_-]{11}$/.test(last)) return last;
+  } catch { /* ignore */ }
+  const m = raw.match(/(?:v=|\/)([a-zA-Z0-9_-]{11})(?:[?&/]|$)/);
+  return m ? m[1] : '';
+}
+
+/** Pick the best audio-only stream from a list of formats. */
+function pickAudioFormat(formats) {
+  if (!Array.isArray(formats) || !formats.length) return null;
+  const audio = formats.filter((s) => {
+    if (!s) return false;
+    const mime = String(s.mimeType || s.type || s.mime_type || '');
+    return mime.toLowerCase().startsWith('audio/') && (s.url || s.signatureCipher || s.cipher);
+  });
+  if (!audio.length) return null;
+  audio.sort((a, b) => {
+    const ba = Number(a.bitrate || a.averageBitrate || 0) || 0;
+    const bb = Number(b.bitrate || b.averageBitrate || 0) || 0;
+    const oa = /opus|webm/i.test(String(a.mimeType || a.type || '')) ? 0.95 : 1;
+    const ob = /opus|webm/i.test(String(b.mimeType || b.type || '')) ? 0.95 : 1;
+    return (bb * ob) - (ba * oa);
+  });
+  for (const s of audio) {
+    let url = s.url || '';
+    const cipher = String(s.signatureCipher || s.cipher || '');
+    if (!url && cipher) {
+      try {
+        const p = new URLSearchParams(cipher);
+        const base = p.get('url');
+        if (base) {
+          url = base;
+          const sig = p.get('s');
+          if (sig) url += '&signature=' + encodeURIComponent(sig);
+        }
+      } catch { /* ignore */ }
+    }
+    if (!url) continue;
+    return { url, mimeType: String(s.mimeType || s.type || 'audio/mp4'), bitrate: Number(s.bitrate || s.averageBitrate || 0) || 0 };
+  }
+  return null;
+}
+
+/** Human label for the audio codec pill in Now Playing. */
+export function audioQualityLabel(mimeType) {
+  const m = String(mimeType || '').toLowerCase();
+  if (m.includes('opus') || m.includes('webm')) return 'OPUS';
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'M4A';
+  return 'AUDIO';
+}
+
+function normalizeAudioResult(url, mimeType, bitrate, source) {
+  if (!url) return null;
+  return {
+    url,
+    mimeType: mimeType || 'audio/mp4',
+    bitrate: Number(bitrate) || 0,
+    source: source || 'Audio',
+    quality: audioQualityLabel(mimeType),
+  };
+}
+
+async function fetchJsonTimed(url, signal, timeout = 7000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  if (signal) {
+    if (signal.aborted) ctrl.abort();
+    else signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+  }
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
+/** Resolve an audio-only stream for a YouTube video id. Native bridge first, then Piped/Invidious. */
+export async function resolveYouTubeAudio(videoId, signal) {
+  const id = String(videoId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) throw new Error('Bad YouTube id.');
+  // Native APK bridge: InnerTube audio-only formats, then Piped and Invidious.
+  try {
+    if (window.AndroidMusic && typeof window.AndroidMusic.resolveYouTubeAudio === 'function') {
+      const raw = window.AndroidMusic.resolveYouTubeAudio(id);
+      if (raw) {
+        let data = null;
+        try { data = JSON.parse(String(raw)); } catch { data = null; }
+        if (data && data.url) return normalizeAudioResult(data.url, data.mimeType, data.bitrate, data.source || 'InnerTube');
+        if (data && data.error && window.diagLog) { try { window.diagLog('Audio resolve (native): ' + data.error); } catch { /* ignore */ } }
+      }
+    }
+  } catch { /* fall back to public APIs */ }
+  // Piped and Invidious public APIs, raced in parallel so one dead instance never blocks playback.
+  const attempts = [];
+  for (const base of PIPED_INSTANCES) {
+    attempts.push((async () => {
+      const data = await fetchJsonTimed(base + '/streams/' + encodeURIComponent(id), signal, 6000);
+      const list = data && (data.audioStreams || data.audio_streams);
+      const pick = pickAudioFormat((Array.isArray(list) ? list : []).map((s) => ({ url: s.url, mimeType: s.mimeType || s.type || 'audio/mp4', bitrate: s.bitrate, format: s.format })));
+      if (!pick) throw new Error('no piped audio');
+      return normalizeAudioResult(pick.url, pick.mimeType, pick.bitrate, 'Piped');
+    })().catch(() => { throw new Error('piped failed'); }));
+  }
+  for (const base of INVIDIOUS_INSTANCES) {
+    attempts.push((async () => {
+      const data = await fetchJsonTimed(base + '/api/v1/videos/' + encodeURIComponent(id), signal, 6000);
+      const list = data && (data.adaptiveFormats || data.adaptive_formats || []);
+      const pick = pickAudioFormat(Array.isArray(list) ? list : []);
+      if (!pick) throw new Error('no invidious audio');
+      return normalizeAudioResult(pick.url, pick.mimeType, pick.bitrate, 'Invidious');
+    })().catch(() => { throw new Error('invidious failed'); }));
+  }
+  try {
+    if (typeof Promise.any === 'function') return await Promise.any(attempts);
+    return await new Promise((resolve, reject) => {
+      let left = attempts.length;
+      let failed = false;
+      attempts.forEach((p) => p.then((r) => { if (!failed) { failed = true; resolve(r); } }).catch(() => { if (--left === 0) reject(new Error('No audio-only stream found.')); }));
+    });
+  } catch {
+    throw new Error('No audio-only stream found.');
+  }
 }
 
 export async function pipedSearch(query, limit = 10, signal) {
@@ -444,36 +575,26 @@ export async function pipedSearch(query, limit = 10, signal) {
   if (!q) return [];
   for (const base of PIPED_INSTANCES) {
     try {
-      const res = await fetch(base + '/search?q=' + encodeURIComponent(q) + '&filter=music_songs', { signal });
-      if (!res.ok) continue;
-      const data = await res.json();
-      const items = Array.isArray(data) ? data : (data && (data.items || data.results || []));
+      const data = await fetchJsonTimed(base + '/search?q=' + encodeURIComponent(q) + '&filter=music_songs', signal, 7000);
+      if (!data) continue;
+      const items = Array.isArray(data) ? data : (data.items || data.results || []);
       const out = [];
       for (const item of items || []) {
         if (out.length >= limit) break;
-        const id = item && (item.url || item.id || '').toString().replace(/^.*v=|^.*\//, '');
+        const id = videoIdFrom(item);
         if (!id) continue;
-        // Fetch streams for the selected video.
-        let streamUrl = '';
-        try {
-          const sr = await fetch(base + '/streams/' + encodeURIComponent(id), { signal });
-          if (sr.ok) {
-            const sd = await sr.json();
-            streamUrl = pickAudioStream(sd && (sd.audioStreams || sd.audio_streams || []));
-          }
-        } catch { /* stream fetch is optional */ }
-        if (!streamUrl) continue;
+        const art = item.thumbnail || (item.thumbnails && item.thumbnails[0] && item.thumbnails[0].url) || null;
         out.push({
-          key: 'piped:' + id,
-          source: 'piped',
+          key: 'youtube:' + id,
+          source: 'youtube',
           id,
           title: cleanText(item.title) || 'Untitled',
           artist: cleanText(item.uploaderName || item.uploader || item.channel || 'YouTube'),
           album: '',
-          artwork: (item.thumbnail || item.thumbnails && item.thumbnails[0] && item.thumbnails[0].url) || null,
+          artwork: art,
           duration: Number(item.duration) || 0,
           live: false,
-          url: streamUrl,
+          via: 'Piped',
         });
       }
       if (out.length) return out;
@@ -487,30 +608,17 @@ export async function invidiousSearch(query, limit = 10, signal) {
   if (!q) return [];
   for (const base of INVIDIOUS_INSTANCES) {
     try {
-      const res = await fetch(base + '/api/v1/search?q=' + encodeURIComponent(q) + '&type=video', { signal });
-      if (!res.ok) continue;
-      const data = await res.json();
-      const items = Array.isArray(data) ? data : (data && (data.items || []));
+      const data = await fetchJsonTimed(base + '/api/v1/search?q=' + encodeURIComponent(q) + '&type=video', signal, 7000);
+      if (!data) continue;
+      const items = Array.isArray(data) ? data : (data.items || []);
       const out = [];
       for (const item of items || []) {
         if (out.length >= limit) break;
         const id = item && item.videoId;
         if (!id) continue;
-        let streamUrl = '';
-        try {
-          const vr = await fetch(base + '/api/v1/videos/' + encodeURIComponent(id), { signal });
-          if (vr.ok) {
-            const vd = await vr.json();
-            const streams = vd && (vd.adaptiveFormats || vd.formatStreams || []);
-            const audio = (Array.isArray(streams) ? streams : []).filter((s) => s && /audio/i.test(String(s.type || s.mimeType || '')) && s.url);
-            audio.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
-            if (audio.length) streamUrl = audio[0].url;
-          }
-        } catch { /* optional */ }
-        if (!streamUrl) continue;
         out.push({
-          key: 'invidious:' + id,
-          source: 'invidious',
+          key: 'youtube:' + id,
+          source: 'youtube',
           id,
           title: cleanText(item.title) || 'Untitled',
           artist: cleanText(item.author) || 'YouTube',
@@ -518,7 +626,7 @@ export async function invidiousSearch(query, limit = 10, signal) {
           artwork: (item.videoThumbnails && item.videoThumbnails[0] && item.videoThumbnails[0].url) || null,
           duration: Number(item.lengthSeconds) || 0,
           live: false,
-          url: streamUrl,
+          via: 'Invidious',
         });
       }
       if (out.length) return out;
@@ -527,10 +635,38 @@ export async function invidiousSearch(query, limit = 10, signal) {
   return [];
 }
 
+/** JSONP helper for Apple's search API (uses callback=, not output=jsonp). */
+function jsonpCallback(url, { timeout = 10000, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    if (typeof document === 'undefined') { reject(new Error('JSONP is not available.')); return; }
+    const cb = '__sonora_it_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const script = document.createElement('script');
+    let done = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      try { delete window[cb]; } catch { window[cb] = undefined; }
+      if (script.parentNode) script.parentNode.removeChild(script);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const finish = (fn, value) => { if (done) return; done = true; cleanup(); fn(value); };
+    const onAbort = () => finish(reject, Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    window[cb] = (data) => finish(resolve, data);
+    script.onerror = () => finish(reject, new Error('Catalog lookup failed.'));
+    const timer = setTimeout(() => finish(reject, new Error('Catalog lookup timed out.')), timeout);
+    if (signal) {
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    script.src = url + (url.includes('?') ? '&' : '?') + 'callback=' + cb;
+    script.async = true;
+    (document.head || document.documentElement).appendChild(script);
+  });
+}
+
 export async function itunesSearch(query, limit = 10, signal) {
   const q = String(query || '').trim();
   if (!q) return [];
-  const data = await getJSON(ITUNES_BASE + '/search?term=' + encodeURIComponent(q) + '&entity=song&limit=' + encodeURIComponent(limit), { signal });
+  const data = await jsonpCallback(ITUNES_BASE + '/search?term=' + encodeURIComponent(q) + '&entity=song&limit=' + encodeURIComponent(limit) + '&country=US', { signal });
   const results = (data && Array.isArray(data.results)) ? data.results : [];
   return results.map((entry) => {
     const id = entry && entry.trackId;
@@ -547,6 +683,128 @@ export async function itunesSearch(query, limit = 10, signal) {
       live: false,
       url: entry.previewUrl || '',
       preview: true,
+      year: entry.releaseDate ? String(entry.releaseDate).slice(0, 4) : '',
     };
   }).filter(Boolean);
+}
+
+/* ---------- Canonical original lookup (Deezer, iTunes, MusicBrainz) ---------- */
+
+const NOISE_WORDS = /\b(song|official|audio|lyrics?|video|by|music|hd|hq|remaster(?:ed)?|version|full)\b/gi;
+const VARIANT_WORDS = /\b(acoustic|cover|live|remix|karaoke|tribute|instrumental|sped up|slowed|reverb|nightcore|radio edit|demo|remaster(?:ed)?|session|bbc|mashup)\b/i;
+
+function stripVariant(s) {
+  return String(s || '').replace(/\s*[\(\[].*?[\)\]]/g, ' ').replace(VARIANT_WORDS, ' ').replace(/\s+/g, ' ').trim();
+}
+function normText(s) {
+  return String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Parse a search string such as "Creep - by radiohead" into title + artist. */
+export function parseSearchIntent(raw) {
+  let s = cleanText(raw);
+  let title = '';
+  let artist = '';
+  const by = s.match(/^(.+?)\s*(?:-\s*)?by\s+(.+)$/i);
+  if (by) { title = by[1].trim(); artist = by[2].trim(); }
+  const clean = (v) => String(v || '').replace(NOISE_WORDS, ' ').replace(/\s+/g, ' ').replace(/^[\-–—]+|[\-–—]+$/g, '').trim();
+  title = clean(title);
+  artist = clean(artist);
+  if (!title) title = clean(s);
+  return { raw: s, title, artist };
+}
+
+function scoreCanonical(c, intent) {
+  let sc = 0;
+  const ct = normText(stripVariant(c.title));
+  const ca = normText(c.artist);
+  const it = normText(stripVariant(intent.title));
+  const ia = normText(intent.artist);
+  const raw = normText(intent.raw);
+  if (it && ct) {
+    if (ct === it) sc += 30;
+    else if (ct.startsWith(it) || it.startsWith(ct)) sc += 14;
+    else if (ct.includes(it) || it.includes(ct)) sc += 7;
+  }
+  if (ia && ca) {
+    if (ca === ia) sc += 30;
+    else if (ca.includes(ia) || ia.includes(ca)) sc += 14;
+  } else if (it) {
+    // Plain "title artist": reward a candidate whose title and artist both occur in the raw query.
+    if (ct && raw.includes(ct)) sc += 10;
+    if (ca && raw.includes(ca)) sc += 10;
+  }
+  if (VARIANT_WORDS.test(String(c.title || ''))) sc -= 12;
+  if (/cover|karaoke|tribute|sped up|slowed|nightcore|remix/i.test(String(c.title || '') + ' ' + String(c.artist || ''))) sc -= 30;
+  if (Number(c.duration) > 60) sc += 2;
+  return sc;
+}
+
+function canonicalFromDeezer(t) {
+  if (!t || !t.title) return null;
+  return {
+    title: cleanText(t.title), artist: cleanText(t.artist && t.artist.name) || 'Unknown artist',
+    album: cleanText(t.album && t.album.title), artwork: (t.album && (t.album.cover_big || t.album.cover_medium || t.album.cover)) || '',
+    duration: Number(t.duration) || 0, year: '', source: 'Deezer',
+    previewUrl: t.preview || '',
+  };
+}
+
+/** Find the canonical original song metadata for a search query. */
+export async function canonicalLookup(rawQuery, { signal } = {}) {
+  const intent = parseSearchIntent(rawQuery);
+  const term = [intent.title, intent.artist].filter(Boolean).join(' ').trim() || intent.raw;
+  if (!term) return { intent, canonical: null };
+  const candidates = [];
+  // Deezer has the best original-studio hit rate.
+  try {
+    const data = await jsonp(`${DEEZER_BASE}/search?q=${encodeURIComponent(term)}&limit=10`, { signal, timeout: 8000 });
+    for (const t of (data && Array.isArray(data.data) ? data.data : [])) {
+      const c = canonicalFromDeezer(t);
+      if (c) candidates.push(c);
+    }
+  } catch { /* try iTunes */ }
+  // iTunes Search API (JSONP).
+  try {
+    const data = await jsonpCallback(`${ITUNES_BASE}/search?term=${encodeURIComponent(term)}&entity=song&limit=10&country=US`, { signal, timeout: 9000 });
+    for (const e of (data && Array.isArray(data.results) ? data.results : [])) {
+      if (!e || !e.trackName) continue;
+      candidates.push({
+        title: cleanText(e.trackName), artist: cleanText(e.artistName) || 'Unknown artist',
+        album: cleanText(e.collectionName), artwork: (e.artworkUrl100 || '').replace(/100x100bb/, '400x400bb'),
+        duration: e.trackTimeMillis ? Math.round(e.trackTimeMillis / 1000) : 0,
+        year: e.releaseDate ? String(e.releaseDate).slice(0, 4) : '', source: 'iTunes',
+        previewUrl: e.previewUrl || '',
+      });
+    }
+  } catch { /* try MusicBrainz */ }
+  // MusicBrainz fallback.
+  if (!candidates.length) {
+    try {
+      const q = [intent.title, intent.artist].filter(Boolean).map((x) => 'recording:"' + x.replace(/"/g, '') + '"').join(' AND ');
+      const res = await fetch('https://musicbrainz.org/ws/2/recording/?query=' + encodeURIComponent(q || term) + '&fmt=json&limit=5', {
+        signal, headers: { Accept: 'application/json', 'User-Agent': 'AndroidsMusic/1.0.30 ( https://junepo9.github.io/android-music/ )' },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        for (const r of (Array.isArray(data && data.recordings) ? data.recordings : [])) {
+          const rel = Array.isArray(r.releases) ? r.releases[0] : null;
+          const artist = Array.isArray(r['artist-credit']) ? r['artist-credit'].map((a) => a && a.name).filter(Boolean).join(', ') : '';
+          candidates.push({
+            title: cleanText(r.title), artist: cleanText(artist) || 'Unknown artist', album: cleanText(rel && rel.title),
+            artwork: rel && rel.id ? 'https://coverartarchive.org/release/' + encodeURIComponent(rel.id) + '/front-400' : '',
+            duration: 0, year: rel && rel.date ? String(rel.date).slice(0, 4) : '', source: 'MusicBrainz', previewUrl: '',
+          });
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  if (!candidates.length) return { intent, canonical: null };
+  candidates.forEach((c) => { c._score = scoreCanonical(c, intent); });
+  candidates.sort((a, b) => b._score - a._score);
+  const best = candidates[0];
+  return {
+    intent: { ...intent, title: stripVariant(best.title) || intent.title, artist: best.artist || intent.artist },
+    canonical: best,
+  };
 }

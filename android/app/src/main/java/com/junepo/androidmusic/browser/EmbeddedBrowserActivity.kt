@@ -51,7 +51,9 @@ class EmbeddedBrowserActivity : Activity() {
     private var provider: String = ""
     private var finished: Boolean = false
     private var spotifyHandled: Boolean = false
+    private var spotifyRetries: Int = 0
     private val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,7 +81,7 @@ class EmbeddedBrowserActivity : Activity() {
         settings.displayZoomControls = false
         settings.setSupportZoom(true)
         settings.javaScriptCanOpenWindowsAutomatically = true
-        settings.setSupportMultipleWindows(false)
+        settings.setSupportMultipleWindows(true)
         settings.userAgentString = MOBILE_CHROME_UA
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.allowFileAccess = true
@@ -148,6 +150,42 @@ class EmbeddedBrowserActivity : Activity() {
                 progress.progress = newProgress
                 progress.visibility = if (newProgress >= 100) android.view.View.GONE else android.view.View.VISIBLE
             }
+
+            // Login popups (Spotify/Google consent) must open inside our main WebView
+            // so the session and cookies stay in the same flow and never cancel it.
+            override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean {
+                if (view == null || resultMsg == null) return false
+                try {
+                    val popup = WebView(this@EmbeddedBrowserActivity)
+                    popup.settings.javaScriptEnabled = true
+                    popup.settings.domStorageEnabled = true
+                    popup.settings.javaScriptCanOpenWindowsAutomatically = true
+                    popup.settings.userAgentString = MOBILE_CHROME_UA
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(popup, true)
+                    popup.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                            val target = request?.url?.toString() ?: return false
+                            try { popup.destroy() } catch (e: Exception) { }
+                            if (isOAuthCallback(target)) finishWithResult(target) else loadSmart(target)
+                            return true
+                        }
+
+                        override fun onPageStarted(v: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            super.onPageStarted(v, url, favicon)
+                            if (!url.isNullOrBlank() && url != "about:blank") {
+                                try { popup.destroy() } catch (e: Exception) { }
+                                if (isOAuthCallback(url)) finishWithResult(url) else loadSmart(url)
+                            }
+                        }
+                    }
+                    val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                    transport.webView = popup
+                    resultMsg.sendToTarget()
+                    return true
+                } catch (e: Exception) {
+                    return false
+                }
+            }
         }
 
         webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
@@ -203,18 +241,19 @@ class EmbeddedBrowserActivity : Activity() {
         val host = u.host ?: ""
         val path = u.path ?: ""
         if (p == "spotify" || p == "") {
-            if (host == "open.spotify.com" && (path == "/" || path == "/webplayer" || path.startsWith("/intl-") || path == "")) {
-                if (spotifyHandled) return
-                tryHandleSpotifyLogin(url)
-                return
-            }
             // Direct navigation to the access-token endpoint.
             if (host == "open.spotify.com" && path.startsWith("/get_access_token")) {
                 evaluateSpotifyDirectNavigation()
                 return
             }
-            // Do not finish on intermediate accounts.spotify.com URLs.
-            if (url.contains("accounts.spotify.com")) return
+            // Any loaded open.spotify.com page can hold the token. Never finish on
+            // accounts.spotify.com or consent/redirect pages; just wait for open.spotify.com.
+            if (host == "open.spotify.com") {
+                if (spotifyHandled) return
+                tryHandleSpotifyLogin(url)
+                return
+            }
+            if (host.endsWith("spotify.com")) return
         }
         if (p == "google" || p == "") {
             if (host == "music.youtube.com" || host == "www.youtube.com") {
@@ -222,6 +261,25 @@ class EmbeddedBrowserActivity : Activity() {
                 return
             }
         }
+    }
+
+    private fun scheduleSpotifyRetry() {
+        if (finished) return
+        spotifyHandled = false
+        if (spotifyRetries >= 40) return
+        spotifyRetries++
+        retryHandler.postDelayed({
+            if (finished) return@postDelayed
+            try {
+                val host = Uri.parse(webView.url ?: "").host ?: ""
+                if (host == "open.spotify.com") {
+                    evaluateSpotifyFallback()
+                    tryHandleSpotifyLogin(webView.url ?: "")
+                } else if (host.endsWith("spotify.com")) {
+                    scheduleSpotifyRetry()
+                }
+            } catch (e: Exception) { }
+        }, 2500)
     }
 
     private fun tryHandleSpotifyLogin(url: String) {
@@ -242,45 +300,60 @@ class EmbeddedBrowserActivity : Activity() {
                 val hasSpDc = !cookies.isNullOrBlank() && cookies.contains("sp_dc=")
                 setDiag("lastSpotifyStep", if (hasSpDc) "sp_dc=yes" else "sp_dc=no")
                 if (!hasSpDc) {
-                    spotifyHandled = false
-                    runOnUiThread { evaluateSpotifyFallback() }
+                    runOnUiThread { scheduleSpotifyRetry() }
                     return@Thread
                 }
                 val spDcValue = extractCookie(cookies, "sp_dc")
 
                 // Step A: native client token.
                 setDiag("lastSpotifyStep", "clienttoken-request")
-                val clientToken = fetchSpotifyClientToken()
+                var clientToken = fetchSpotifyClientToken(cookies)
                 if (clientToken.isNullOrBlank()) {
                     setDiag("lastSpotifyStep", "clienttoken-missing")
-                    spotifyHandled = false
-                    runOnUiThread { evaluateSpotifyFallback() }
+                    runOnUiThread { scheduleSpotifyRetry() }
                     return@Thread
                 }
                 setDiag("lastSpotifyStep", "clienttoken-ok")
 
-                // Step B: native access token.
+                // Step B: native access token (retry once with a fresh client token).
                 setDiag("lastSpotifyStep", "access_token-request")
-                val httpResult = fetchSpotifyAccessToken(cookies, clientToken)
+                var httpResult = fetchSpotifyAccessToken(cookies, clientToken)
+                if (httpResult.first == 401 || httpResult.first == 403) {
+                    val fresh = fetchSpotifyClientToken(cookies)
+                    if (!fresh.isNullOrBlank()) {
+                        clientToken = fresh
+                        httpResult = fetchSpotifyAccessToken(cookies, clientToken)
+                    }
+                }
                 val code = httpResult.first
                 val body = httpResult.second
                 setDiag("lastSpotifyHttp", code.toString())
                 if (code in 200..299 && !body.isNullOrBlank()) {
                     val json = JSONObject(body)
-                    val accessToken = json.optString("accessToken", "")
-                    val isAnonymous = json.optBoolean("isAnonymous", false)
+                    val accessToken = json.optString("accessToken", "").ifEmpty { json.optString("access_token", "") }
+                    val isAnonymous = json.optBoolean("isAnonymous", false) || json.optBoolean("is_anonymous", false)
                     if (accessToken.isNotBlank() && !isAnonymous) {
-                        // Step: validate /v1/me.
+                        // Step: validate /v1/me -> 200 + profile id.
                         setDiag("lastSpotifyStep", "me-request")
-                        val meCode = validateSpotifyMe(accessToken)
+                        val me = validateSpotifyMe(accessToken)
+                        val meCode = me.first
+                        val meJson = me.second
                         setDiag("lastSpotifyHttp", meCode.toString())
-                        if (meCode == 200) {
+                        if (meCode == 200 && meJson != null && meJson.optString("id", "").isNotBlank()) {
                             val out = JSONObject()
                             out.put("accessToken", accessToken)
-                            out.put("clientId", json.optString("clientId", ""))
+                            out.put("clientId", json.optString("clientId", "").ifEmpty { json.optString("client_id", "") })
                             out.put("clientToken", clientToken)
-                            out.put("isAnonymous", isAnonymous)
-                            out.put("expirationTimestampMs", json.optLong("expirationTimestampMs", 0L))
+                            out.put("isAnonymous", false)
+                            out.put("expirationTimestampMs", json.optLong("expirationTimestampMs", 0L).let { if (it > 0) it else json.optLong("expiresAt", 0L) })
+                            out.put("profileId", meJson.optString("id", ""))
+                            out.put("profileName", meJson.optString("display_name", ""))
+                            out.put("profileEmail", meJson.optString("email", ""))
+                            val images = meJson.optJSONArray("images")
+                            if (images != null && images.length() > 0) {
+                                val img = images.optJSONObject(0)
+                                if (img != null) out.put("profileImage", img.optString("url", ""))
+                            }
                             if (spDcValue.isNotBlank()) out.put("sp_dc", spDcValue)
                             out.put("cookies", cookies)
                             setDiag("lastSpotifyStep", "linked")
@@ -291,7 +364,7 @@ class EmbeddedBrowserActivity : Activity() {
                             ok = true
                         } else {
                             setDiag("lastSpotifyStep", "me-failed")
-                            setDiag("lastSpotifyError", "HTTP " + meCode)
+                            setDiag("lastSpotifyError", if (meCode == 200) "profile id missing" else "HTTP " + meCode)
                         }
                     } else {
                         setDiag("lastSpotifyStep", "access_token-anonymous-or-missing")
@@ -305,20 +378,23 @@ class EmbeddedBrowserActivity : Activity() {
                 setDiag("lastSpotifyError", e.message ?: "exception")
             }
             if (!ok) {
-                spotifyHandled = false
-                runOnUiThread { evaluateSpotifyFallback() }
+                runOnUiThread { scheduleSpotifyRetry() }
             }
         }.start()
     }
 
-    private fun fetchSpotifyClientToken(): String? {
+    private fun fetchSpotifyClientToken(cookie: String = ""): String? {
         try {
             val con = java.net.URL("https://clienttoken.spotify.com/v1/clienttoken").openConnection() as java.net.HttpURLConnection
             con.requestMethod = "POST"
-            con.connectTimeout = 20000
-            con.readTimeout = 20000
+            con.connectTimeout = 15000
+            con.readTimeout = 15000
             con.setRequestProperty("Content-Type", "application/json")
+            con.setRequestProperty("Accept", "application/json")
             con.setRequestProperty("User-Agent", MOBILE_CHROME_UA)
+            con.setRequestProperty("Origin", "https://open.spotify.com")
+            con.setRequestProperty("Referer", "https://open.spotify.com/")
+            if (!cookie.isNullOrBlank()) con.setRequestProperty("Cookie", cookie)
             val bytes = SPOTIFY_CLIENT_TOKEN_BODY.toByteArray(Charsets.UTF_8)
             con.doOutput = true
             con.outputStream.use { it.write(bytes) }
@@ -362,19 +438,23 @@ class EmbeddedBrowserActivity : Activity() {
         }
     }
 
-    private fun validateSpotifyMe(accessToken: String): Int {
+    private fun validateSpotifyMe(accessToken: String): Pair<Int, JSONObject?> {
         try {
             val con = java.net.URL("https://api.spotify.com/v1/me").openConnection() as java.net.HttpURLConnection
             con.requestMethod = "GET"
-            con.connectTimeout = 20000
-            con.readTimeout = 20000
+            con.connectTimeout = 15000
+            con.readTimeout = 15000
             con.setRequestProperty("Authorization", "Bearer " + accessToken)
             con.setRequestProperty("Accept", "application/json")
             val code = con.responseCode
+            val stream = if (code in 200..299) con.inputStream else con.errorStream
+            val sb = StringBuilder()
+            stream?.bufferedReader()?.use { r -> var line = r.readLine(); while (line != null) { sb.append(line); line = r.readLine() } }
             con.disconnect()
-            return code
+            if (code !in 200..299 || sb.length == 0) return Pair(code, null)
+            return Pair(code, JSONObject(sb.toString()))
         } catch (e: Exception) {
-            return 0
+            return Pair(0, null)
         }
     }
 
@@ -385,21 +465,45 @@ class EmbeddedBrowserActivity : Activity() {
         Thread {
             try {
                 val data = JSONObject(text)
-                val accessToken = data.optString("accessToken", "")
-                if (accessToken.isBlank() || data.optBoolean("isAnonymous", false)) return@Thread
+                val accessToken = data.optString("accessToken", "").ifEmpty { data.optString("access_token", "") }
+                if (accessToken.isBlank() || data.optBoolean("isAnonymous", false) || data.optBoolean("is_anonymous", false)) return@Thread
                 setDiag("lastSpotifyStep", "captured-token")
-                val meCode = validateSpotifyMe(accessToken)
-                if (meCode != 200) {
+                val me = validateSpotifyMe(accessToken)
+                val meCode = me.first
+                val meJson = me.second
+                setDiag("lastSpotifyHttp", meCode.toString())
+                if (meCode != 200 || meJson == null || meJson.optString("id", "").isBlank()) {
                     setDiag("lastSpotifyStep", "captured-me-failed")
-                    setDiag("lastSpotifyError", "HTTP " + meCode)
+                    setDiag("lastSpotifyError", if (meCode == 200) "profile id missing" else "HTTP " + meCode)
                     return@Thread
+                }
+                CookieManager.getInstance().flush()
+                val cookies = CookieManager.getInstance().getCookie("https://open.spotify.com") ?: ""
+                val spDc = extractCookie(cookies, "sp_dc")
+                var clientToken = ""
+                if (cookies.isNotBlank()) {
+                    val ct = fetchSpotifyClientToken(cookies)
+                    if (!ct.isNullOrBlank()) clientToken = ct
                 }
                 val out = JSONObject()
                 out.put("accessToken", accessToken)
-                if (data.has("clientId")) out.put("clientId", data.optString("clientId", ""))
-                if (data.has("client_id")) out.put("clientId", data.optString("client_id", ""))
-                if (data.has("expirationTimestampMs")) out.put("expirationTimestampMs", data.optLong("expirationTimestampMs", 0L))
-                if (data.has("expiresAt")) out.put("expirationTimestampMs", data.optLong("expiresAt", 0L))
+                var clientId = data.optString("clientId", "")
+                if (clientId.isBlank()) clientId = data.optString("client_id", "")
+                if (clientId.isNotBlank()) out.put("clientId", clientId)
+                if (clientToken.isNotBlank()) out.put("clientToken", clientToken)
+                var exp = data.optLong("expirationTimestampMs", 0L)
+                if (exp <= 0L) exp = data.optLong("expiresAt", 0L)
+                if (exp > 0L) out.put("expirationTimestampMs", exp)
+                out.put("profileId", meJson.optString("id", ""))
+                out.put("profileName", meJson.optString("display_name", ""))
+                out.put("profileEmail", meJson.optString("email", ""))
+                val images = meJson.optJSONArray("images")
+                if (images != null && images.length() > 0) {
+                    val img = images.optJSONObject(0)
+                    if (img != null) out.put("profileImage", img.optString("url", ""))
+                }
+                if (spDc.isNotBlank()) out.put("sp_dc", spDc)
+                if (cookies.isNotBlank()) out.put("cookies", cookies)
                 setDiag("lastSpotifyStep", "linked")
                 setDiag("lastSpotifyError", "")
                 runOnUiThread {
@@ -653,6 +757,7 @@ class EmbeddedBrowserActivity : Activity() {
 
     override fun onDestroy() {
         try { timeoutHandler.removeCallbacksAndMessages(null) } catch (e: Exception) { }
+        try { retryHandler.removeCallbacksAndMessages(null) } catch (e: Exception) { }
         try { webView.destroy() } catch (e: Exception) { }
         super.onDestroy()
     }

@@ -1,16 +1,16 @@
 /* Android's music — audio engine.
-   - One HTMLAudioElement for songs and radio.
-   - The official YouTube IFrame player for YouTube tracks.
+   - One HTMLAudioElement for songs, YouTube audio-only streams and radio.
+   - YouTube tracks NEVER use the video page or iframe player. They resolve an
+     audio-only stream through the native bridge or Piped/Invidious.
    - Queue, shuffle/repeat, buffering info, and lock-screen controls (Media Session).
 */
-import { streamUrl, isCacheable } from './api.js?v=22';
-import { offlineUrl } from './cache.js?v=22';
-import { YouTubeEngine } from './ytplayer.js?v=22';
+import { streamUrl, isCacheable, resolveYouTubeAudio } from './api.js?v=23';
+import { offlineUrl } from './cache.js?v=23';
 
 
 /** The URL to give to the audio element for a track. */
 export function sourceFor(track) {
-  return streamUrl(track);
+  return (track && track.audioUrl) || streamUrl(track);
 }
 
 export class Player extends EventTarget {
@@ -24,20 +24,15 @@ export class Player extends EventTarget {
     this.repeat = 'off'; // 'off' | 'all' | 'one'
     this._nextIndex = -1; // planned next track, so prefetch and playback use the same song
     this.loading = false;
-    this.mode = 'audio'; // 'audio' | 'youtube'
+    this.mode = 'audio'; // always audio: no video element or iframe for music
     this._ytPlaying = false;
     this._ytTicker = 0;
+    this._loadSeq = 0;
     this._native = null; // AndroidMusic bridge (APK only)
     this._nativeKey = '';
     this._nativeStateKey = '';
     this._nativeLast = 0;
-    this.yt = null;
-    if (ytContainer) {
-      this.yt = new YouTubeEngine(ytContainer, {
-        onState: (s) => this._onYTState(s),
-        onError: () => this._onYTError(),
-      });
-    }
+    this.yt = null; // kept for compatibility; never initialized
     this._bindAudio();
     this._bindNativeMedia();
     this._bindMediaSession();
@@ -244,56 +239,62 @@ export class Player extends EventTarget {
   _load(autoplay) {
     const t = this.current;
     if (!t) return;
+    const seq = ++this._loadSeq;
     this.loading = true;
     this._nextIndex = -1;
-
-    if (t.source === 'youtube') {
-      this.mode = 'youtube';
-      this._ytPlaying = false;
-      this._stopYTTicker();
-      this._stopAudio();
-      this.emit('track', { track: t });
-      this.emit('state', { playing: false, loading: true });
-      this._updateMediaSession();
-      this._syncNative(true);
-      if (!this.yt) {
-        this.loading = false;
-        this.emit('state', { playing: false, loading: false });
-        this.emit('error', { track: t });
-        return;
-      }
-      this.yt.load(t.id, autoplay).then(() => {
-        if (this.current !== t) return;
-        if (autoplay) this.yt.play();
-      }).catch(() => {
-        if (this.current !== t) return;
-        this.loading = false;
-        this.emit('state', { playing: false, loading: false });
-        this.emit('error', { track: t });
-      });
-      return;
-    }
-
     this.mode = 'audio';
     this._ytPlaying = false;
     this._stopYTTicker();
-    if (this.yt) this.yt.stop();
-    // In the APK, saved songs play from the phone storage. On the web, use the stream URL.
-    const local = offlineUrl(t);
-    if (local) {
-      this.audio.removeAttribute('crossorigin');
-      this.audio.src = local;
-    } else {
-      if (isCacheable(t)) this.audio.crossOrigin = 'anonymous';
-      else this.audio.removeAttribute('crossorigin');
-      this.audio.src = streamUrl(t);
-    }
+    try { this.audio.pause(); } catch { /* ignore */ }
     this.emit('track', { track: t });
     this.emit('state', { playing: false, loading: true });
-    this._emitBuffer();
     this._updateMediaSession();
     this._syncNative(true);
-    if (autoplay) this.play();
+
+    const needsResolve = t.source === 'youtube' || t.source === 'piped' || t.source === 'invidious';
+    const start = async () => {
+      let url = '';
+      if (needsResolve) {
+        // Always resolve an audio-only stream. Never load a YouTube watch page or video.
+        try {
+          const info = await resolveYouTubeAudio(t.id);
+          if (seq !== this._loadSeq || this.current !== t) return;
+          t.audioUrl = info.url;
+          t.audioMime = info.mimeType;
+          t.audioBitrate = info.bitrate;
+          t.audioSource = info.source;
+          t.audioQuality = info.quality;
+          t._audioAt = Date.now();
+          this.emit('source', { track: t, info });
+          url = info.url;
+        } catch (err) {
+          if (seq !== this._loadSeq || this.current !== t) return;
+          this.loading = false;
+          this.emit('state', { playing: false, loading: false });
+          this.emit('error', { track: t, error: err });
+          return;
+        }
+      } else {
+        url = streamUrl(t);
+      }
+      if (seq !== this._loadSeq || this.current !== t) return;
+      this._stopAudio();
+      // In the APK, saved songs play from the phone storage. On the web, use the stream URL.
+      const local = !needsResolve ? offlineUrl(t) : '';
+      if (local) {
+        this.audio.removeAttribute('crossorigin');
+        this.audio.src = local;
+      } else {
+        if (isCacheable(t)) this.audio.crossOrigin = 'anonymous';
+        else this.audio.removeAttribute('crossorigin');
+        this.audio.src = url;
+      }
+      this._emitBuffer();
+      this._updateMediaSession();
+      this._syncNative(true);
+      if (autoplay) this.play();
+    };
+    start();
   }
 
   _onYTState(state) {
@@ -350,6 +351,16 @@ export class Player extends EventTarget {
         this._syncNative(false);
       }
     }, 250);
+  }
+
+  /** Update the codec/source pill after the resolved stream changes. */
+  setResolvedInfo(info) {
+    const t = this.current;
+    if (!t || !info) return;
+    t.audioMime = info.mimeType || t.audioMime;
+    t.audioQuality = info.quality || t.audioQuality;
+    t.audioSource = info.source || t.audioSource;
+    this.emit('source', { track: t, info });
   }
 
   _stopYTTicker() {

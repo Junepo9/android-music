@@ -4,34 +4,35 @@ import {
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
   pipedSearch, invidiousSearch, itunesSearch,
-} from './api.js?v=22';
-import * as lyrics from './lyrics.js?v=22';
-import { Player } from './player.js?v=22';
-import * as cache from './cache.js?v=22';
+  canonicalLookup, parseSearchIntent, audioQualityLabel,
+} from './api.js?v=23';
+import * as lyrics from './lyrics.js?v=23';
+import { Player } from './player.js?v=23';
+import * as cache from './cache.js?v=23';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn, isEmbeddedSignedIn as ytIsEmbeddedSignedIn,
   connect as ytConnect, disconnect as ytDisconnect, popularYouTube,
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
-  searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
+  searchYouTube, searchYouTubeMusic as ytmSearchSongs, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
   setEmbeddedCookies as ytSetEmbeddedCookies,
   validateSession as ytValidateSession,
   fetchLikedVideos as ytFetchLikedVideos,
-} from './youtube.js?v=22';
+} from './youtube.js?v=23';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
   signInWithToken as spSignInWithToken,
-} from './spotify.js?v=22';
-import * as plugins from './plugins.js?v=22';
-import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=22';
-import * as account from './account.js?v=22';
+} from './spotify.js?v=23';
+import * as plugins from './plugins.js?v=23';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=23';
+import * as account from './account.js?v=23';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=22';
+} from './dom.js?v=23';
 
 const $ = (id) => document.getElementById(id);
 
@@ -60,6 +61,9 @@ const SOURCE_LABEL = {
   audius: 'Audius · Free music',
   archive: 'Internet Archive',
   youtube: 'YouTube',
+  piped: 'Piped',
+  invidious: 'Invidious',
+  ytmusic: 'YouTube Music',
   radio: 'Live radio',
   local: 'On this phone',
   'archive-item': 'Internet Archive',
@@ -750,38 +754,90 @@ function renderSearchHint() {
   $('search-results').replaceChildren(stateBox(icon, title, sub, action, onAction));
 }
 
-/** Search all enabled song plugins in priority order and merge the results. */
-function normalizeSearchQuery(q) {
-  let s = String(q || '').trim();
-  const m = s.match(/^(.+?)\s+by\s+(.+)$/i);
-  if (m) s = (m[1] + ' ' + m[2]).trim();
-  return s;
+/** Search all enabled song plugins, rank the canonical original first and filter covers. */
+const VARIANT_RULES = [
+  [/\bcover\b/i, 'cover'], [/\bkaraoke\b/i, 'karaoke'], [/\btribute\b/i, 'tribute'],
+  [/\bremix\b/i, 'remix'], [/\bsped\s*up\b/i, 'sped up'], [/\bslowed\b/i, 'slowed'],
+  [/\breverb\b/i, 'reverb'], [/\bnightcore\b/i, 'nightcore'], [/\binstrumental\b/i, 'instrumental'],
+  [/creepy-ghost-whisper/i, 'creepy-ghost-whisper'], [/\blyrics?\s+video\b/i, 'lyric video'],
+  [/\bmashup\b/i, 'mashup'], [/\b(bcc|bbc)\s+live\b/i, 'bbc live'], [/\blive\s+(session|performance|recording)\b/i, 'live session'],
+  [/\bacoustic\b/i, 'acoustic'], [/\bdemo\b/i, 'demo'],
+];
+function normLoose(s) {
+  return String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
-function isCoverLike(t) {
-  const text = ((t && t.title) || '') + ' ' + ((t && t.artist) || '');
-  return /cover|karaoke|tribute|live|session|bbc|remix|sped up|slowed|reverb|instrumental|nightcore|lyric video/i.test(text);
+function variantHit(t, rawQuery) {
+  const raw = String(rawQuery || '').toLowerCase();
+  const text = String((t && t.title) || '') + ' ' + String((t && t.artist) || '');
+  for (const [re, key] of VARIANT_RULES) {
+    if (re.test(text) && !raw.includes(key)) return true;
+  }
+  // Random numeric suffix spam, e.g. "Creep 28374" or "Song_9921".
+  if (/[\s_\-]\d{3,}$/.test(String((t && t.title) || ''))) return true;
+  return false;
 }
-function rankOriginals(list, q) {
-  const ql = String(q || '').toLowerCase();
-  const parts = ql.split(/\s+/).filter(Boolean);
-  const artistHint = ql.includes(' by ') ? ql.split(' by ')[1] : '';
-  return (list || []).slice().sort((a, b) => {
-    const score = (t) => {
-      let sc = 0;
-      const title = String((t && t.title) || '').toLowerCase();
-      const artist = String((t && t.artist) || '').toLowerCase();
-      if (isCoverLike(t)) sc -= 5;
-      if (artist.endsWith(' - topic') || /official|vevo/i.test(artist)) sc += 4;
-      if (artistHint && artist.includes(artistHint)) sc += 4;
-      for (const p of parts) { if (title.includes(p)) sc += 1; if (artist.includes(p)) sc += 1; }
-      if (title.includes(ql.split(' by ')[0] || ql)) sc += 2;
-      return sc;
-    };
-    return score(b) - score(a);
-  });
+function rankOriginals(list, rawQuery, canonical) {
+  const intent = parseSearchIntent(rawQuery);
+  const ct = normLoose(canonical && canonical.title ? canonical.title : intent.title);
+  const ca = normLoose(canonical && canonical.artist ? canonical.artist : intent.artist);
+  const rawNorm = normLoose(intent.raw);
+  const score = (t) => {
+    let sc = 0;
+    const title = String((t && t.title) || '');
+    const artist = String((t && t.artist) || '');
+    const nt = normLoose(title);
+    const na = normLoose(artist.replace(/\s*-\s*topic\b/i, '').replace(/\bvevo\b/i, ''));
+    if (variantHit(t, rawQuery)) sc -= 90;
+    if (ct) {
+      if (nt === ct) sc += 90;
+      else if (nt.includes(ct) || ct.includes(nt)) sc += 38;
+      else sc -= 24;
+    }
+    if (ca) {
+      if (na === ca) sc += 70;
+      else if (na.includes(ca) || ca.includes(na)) sc += 32;
+      else sc -= 22;
+    } else if (ct && rawNorm.includes(ct)) {
+      sc += 8;
+    }
+    if (/\s-\s*topic\s*$/i.test(artist) || /vevo/i.test(artist)) sc += 24;
+    if (/official|provided to youtube|topic/i.test(title + ' ' + artist)) sc += 12;
+    if (/lyric/i.test(title) && !/lyric/i.test(rawQuery)) sc -= 25;
+    if (canonical && Number(canonical.duration) > 0 && Number(t.duration) > 0) {
+      const diff = Math.abs(Number(t.duration) - Number(canonical.duration));
+      if (diff <= 8) sc += 18;
+      else if (diff <= 18) sc += 8;
+    }
+    if (t && t.preview) sc -= 4;
+    return sc;
+  };
+  return (list || []).slice().sort((a, b) => score(b) - score(a));
+}
+function isOriginalEnough(t, rawQuery, canonical) {
+  if (!t) return false;
+  if (variantHit(t, rawQuery)) return false;
+  if (!canonical) return true;
+  const ct = normLoose(canonical.title);
+  const ca = normLoose(canonical.artist);
+  const nt = normLoose(t.title);
+  const na = normLoose(String(t.artist || '').replace(/\s*-\s*topic\b/i, '').replace(/\bvevo\b/i, ''));
+  const titleOk = !ct || nt === ct || nt.includes(ct) || ct.includes(nt);
+  const artistOk = !ca || na === ca || na.includes(ca) || ca.includes(na) || /topic|vevo|official/i.test(String(t.artist || ''));
+  return titleOk && artistOk;
 }
 async function searchSongs(q, signal) {
-  const query = normalizeSearchQuery(q);
+  let canonical = null;
+  let intent = parseSearchIntent(q);
+  try {
+    const lookup = await canonicalLookup(q, { signal });
+    canonical = lookup.canonical;
+    if (lookup.intent) intent = lookup.intent;
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw err;
+  }
+  const primary = canonical
+    ? `${canonical.title} ${canonical.artist}`.trim()
+    : [intent.title, intent.artist].filter(Boolean).join(' ').trim() || normalizeSearchQuery(q);
   const out = [];
   const seen = new Set();
   let lastErr = null;
@@ -789,35 +845,64 @@ async function searchSongs(q, signal) {
   const add = (list) => {
     for (const t of list || []) {
       if (!t || !t.key || seen.has(t.key)) continue;
-      if (out.length >= 40) return;
+      if (out.length >= 60) return;
       seen.add(t.key);
       out.push(t);
     }
   };
   for (const id of plugins.enabledIds()) {
-    if (out.length >= 40) break;
+    if (out.length >= 60) break;
     try {
-      if (id === 'audius') { providers++; add(await audiusSearch(query, 25, signal)); }
-      else if (id === 'deezer') { providers++; add(await deezerSearch(query, 10, signal)); }
-      else if (id === 'spotify' && spIsSignedIn()) { providers++; add(await spSearchTracks(query, 10)); }
-      else if (id === 'piped') { providers++; add(await pipedSearch(query, 10, signal)); }
-      else if (id === 'invidious') { providers++; add(await invidiousSearch(query, 10, signal)); }
-      else if (id === 'itunes') { providers++; add(await itunesSearch(query, 10, signal)); }
+      if (id === 'ytmusic' && ytIsSignedIn()) { providers++; add(await ytmSearchSongs(primary, 30)); }
+      else if (id === 'audius') { providers++; add(await audiusSearch(primary, 20, signal)); }
+      else if (id === 'deezer') { providers++; add(await deezerSearch(primary, 10, signal)); }
+      else if (id === 'spotify' && spIsSignedIn()) { providers++; add(await spSearchTracks(primary, 10)); }
+      else if (id === 'piped') { providers++; add(await pipedSearch(primary, 15, signal)); }
+      else if (id === 'invidious') { providers++; add(await invidiousSearch(primary, 15, signal)); }
+      else if (id === 'itunes') { providers++; add(await itunesSearch(primary, 10, signal)); }
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
       lastErr = err;
     }
   }
   if (!providers) throw new Error('Turn on a song plugin in Plugin Manager.');
-  // Fallback searches with query suffixes when no original result.
+  // If no full original came back, search again with explicit original/Topic terms.
+  const hasOriginal = () => out.some((t) => isOriginalEnough(t, q, canonical) && !t.preview);
+  if (canonical && !hasOriginal()) {
+    const origQ = `${canonical.artist} ${canonical.title}`.trim();
+    const tasks = [];
+    if (ytIsSignedIn() && plugins.isEnabled('ytmusic')) {
+      tasks.push(ytmSearchSongs(origQ + ' Topic', 12).catch(() => []));
+      tasks.push(ytmSearchSongs(origQ + ' official audio', 12).catch(() => []));
+    }
+    if (plugins.isEnabled('piped')) tasks.push(pipedSearch(origQ + ' official audio', 12, signal).catch(() => []));
+    if (plugins.isEnabled('invidious')) tasks.push(invidiousSearch(origQ + ' official audio', 12, signal).catch(() => []));
+    for (const list of await Promise.all(tasks)) add(list);
+  }
   if (out.length === 0) {
-    try { add(await audiusSearch(query + ' official audio', 10, signal)); } catch { /* ignore */ }
+    try { add(await audiusSearch(primary + ' official audio', 10, signal)); } catch { /* ignore */ }
   }
   if (!out.length && lastErr) throw lastErr;
-  const ranked = rankOriginals(out, q);
-  // Prefer non-cover originals when any exist.
-  const originals = ranked.filter((t) => !isCoverLike(t));
-  return (originals.length ? originals : ranked).slice(0, 30);
+  const ranked = rankOriginals(out, q, canonical);
+  // Exclude covers/spam unless the query asks for them or nothing else exists.
+  const originals = ranked.filter((t) => !variantHit(t, q));
+  const final = originals.length ? originals : ranked;
+  // If no playable original exists, include the canonical catalog entry (preview) at the top.
+  if (canonical && !final.some((t) => isOriginalEnough(t, q, canonical))) {
+    const src = /deezer/i.test(canonical.source) ? 'deezer' : 'itunes';
+    final.unshift({
+      key: src + ':canonical:' + normLoose(canonical.artist + '-' + canonical.title).replace(/\s+/g, '-'),
+      source: src, id: 'canonical', title: canonical.title, artist: canonical.artist,
+      album: canonical.album || '', artwork: canonical.artwork || null,
+      duration: canonical.duration || 30, preview: true, live: false,
+      url: canonical.previewUrl || '',
+    });
+  }
+  return final.slice(0, 30);
+}
+function normalizeSearchQuery(q) {
+  const it = parseSearchIntent(q);
+  return [it.title, it.artist].filter(Boolean).join(' ').trim() || String(q || '').trim();
 }
 
 function renderSearchResults() {
@@ -942,6 +1027,11 @@ function clearLocal() {
 function renderLiked() {
   const list = $('liked-list');
   list.replaceChildren();
+  const countEl = $('liked-count');
+  if (countEl) {
+    const ytLiked = localStorage.getItem('sonora:diag:ytmliked');
+    countEl.textContent = String(ytLiked != null && ytLiked !== '' ? ytLiked : state.liked.length);
+  }
   if (!state.liked.length) {
     list.append(stateBox('heart', 'No liked songs yet', 'Tap the heart on a song to save it here.'));
     return;
@@ -1243,6 +1333,12 @@ async function onAccountSignIn(loginHint = '') {
       try { window.diagLog && window.diagLog('Google sign-in: cookies set, validated'); } catch { /* ignore */ }
       resetYTState();
       renderAccount();
+      try {
+        const synced = await account.syncNow();
+        renderAccount();
+        renderLiked();
+        if (synced && synced.error) toast('Signed in. Liked music sync problem: ' + synced.error);
+      } catch { /* sync is optional */ }
       toast('Signed in. Your music is linked.');
       return;
     }
@@ -1635,8 +1731,23 @@ async function onSpotifySignIn() {
     loadSpotifyPlaylists();
     toast('Signed in with Spotify.');
   } catch (err) {
-    try { window.diagLog && window.diagLog('Spotify sign-in failed: ' + ((err && err.message) || '')); } catch { /* ignore */ }
-    toast((err && err.message) || 'Could not sign in with Spotify.');
+    let step = '';
+    let http = '';
+    let nativeErr = '';
+    try {
+      if (window.AndroidMusic) {
+        if (typeof window.AndroidMusic.getLastSpotifyStep === 'function') step = window.AndroidMusic.getLastSpotifyStep();
+        if (typeof window.AndroidMusic.getLastSpotifyHttp === 'function') http = window.AndroidMusic.getLastSpotifyHttp();
+        if (typeof window.AndroidMusic.getLastSpotifyError === 'function') nativeErr = window.AndroidMusic.getLastSpotifyError();
+      }
+    } catch { /* ignore */ }
+    const detail = [step ? 'step=' + step : '', http ? 'HTTP=' + http : '', nativeErr ? 'native=' + nativeErr : ''].filter(Boolean).join(', ');
+    const msg = (err && err.message) || 'Could not sign in with Spotify.';
+    try {
+      localStorage.setItem('sonora:diag:spotify', 'failed' + (step ? ' (' + step + (http ? ' HTTP ' + http : '') + ')' : ''));
+      window.diagLog && window.diagLog('Spotify sign-in failed: ' + msg + (detail ? ' [' + detail + ']' : ''));
+    } catch { /* ignore */ }
+    toast(msg + (detail ? ' (' + detail + ')' : ''));
   } finally {
     btn.disabled = false;
     $('s-continue-label').textContent = 'Continue with Spotify';
@@ -1913,13 +2024,92 @@ function highlightLyric(time) {
 
 /* ================= mini player & now playing ================= */
 
+/** Pill text for the audio stream: codec + provider, never "Video". */
+function audioSourceLabel(t) {
+  if (!t) return "Android's music";
+  if (t.source === 'youtube' || t.source === 'piped' || t.source === 'invidious') {
+    const q = t.audioQuality || (t.audioMime ? audioQualityLabel(t.audioMime) : 'AUDIO');
+    const prov = t.audioSource || (t.source === 'youtube' ? 'YouTube' : SOURCE_LABEL[t.source] || 'Audio');
+    return q + ' · ' + prov;
+  }
+  return SOURCE_LABEL[t.source] || "Android's music";
+}
+
+/** Adaptive dark tint from the artwork accent (fallback: stable track hash). */
+let tintToken = 0;
+function rgbToTint(r, g, b) {
+  const mr = Math.min(255, Math.round(r * 0.55));
+  const mg = Math.min(255, Math.round(g * 0.55));
+  const mb = Math.min(255, Math.round(b * 0.55));
+  return [mr, mg, mb].join(', ');
+}
+function applyTrackTint(track) {
+  const token = ++tintToken;
+  const root = document.documentElement;
+  const fallback = () => {
+    let hash = 0;
+    const s = String((track && (track.title + ' ' + track.artist)) || '');
+    for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
+    const hue = Math.abs(hash) % 360;
+    // Dark, low-saturation tint that still shifts with the song.
+    const r = 38 + Math.round(34 * Math.cos((hue * Math.PI) / 180));
+    const g = 38 + Math.round(34 * Math.cos(((hue + 120) * Math.PI) / 180));
+    const b = 38 + Math.round(34 * Math.cos(((hue + 240) * Math.PI) / 180));
+    root.style.setProperty('--tint-rgb', `${r}, ${g}, ${b}`);
+  };
+  fallback();
+  const src = track && track.artwork;
+  if (!src || typeof Image === 'undefined') return;
+  try {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (token !== tintToken) return;
+      try {
+        const c = document.createElement('canvas');
+        c.width = 8; c.height = 8;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, 8, 8);
+        const data = ctx.getImageData(0, 0, 8, 8).data;
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 80) continue;
+          r += data[i]; g += data[i + 1]; b += data[i + 2]; n++;
+        }
+        if (n) root.style.setProperty('--tint-rgb', rgbToTint(r / n, g / n, b / n));
+      } catch { /* tainted or unsupported: keep hash tint */ }
+    };
+    img.src = src;
+  } catch { /* keep fallback */ }
+}
+
+/** Long titles scroll once only when motion is allowed. */
+function setMarquee(el, text) {
+  if (!el) return;
+  const clean = String(text || '');
+  el.textContent = clean;
+  const lowEnd = document.body.classList.contains('low-end-mode') || document.body.classList.contains('glass-lite');
+  const motionOff = document.body.classList.contains('no-motion') || localStorage.getItem('sonora:motion:v1') === '0';
+  if (lowEnd || motionOff) return;
+  requestAnimationFrame(() => {
+    if (!el.isConnected) return;
+    if (el.scrollWidth <= el.clientWidth + 6) return;
+    const track = document.createElement('span');
+    track.className = 'marquee-track is-running';
+    const a = document.createElement('span'); a.textContent = clean;
+    const b = document.createElement('span'); b.textContent = clean; b.setAttribute('aria-hidden', 'true');
+    track.append(a, b);
+    el.replaceChildren(track);
+  });
+}
+
 function updateMini() {
   const t = player.current;
   const mini = $('mini');
   if (!t) { mini.hidden = true; return; }
   mini.hidden = false;
   setArt($('mini-art'), $('mini-art-fb'), t.artwork);
-  $('mini-title').textContent = t.title;
+  setMarquee($('mini-title'), t.title);
   $('mini-artist').textContent = t.live ? 'LIVE · ' + t.artist : t.artist;
 }
 
@@ -1959,13 +2149,17 @@ function updateModeButtons() {
 function updateNP() {
   const t = player.current;
   if (!t) return;
-  const isYT = t.source === 'youtube';
-  $('np-art-square').hidden = isYT;
-  $('yt-wrap').hidden = !isYT;
-  if (!isYT) setArt($('np-art'), document.querySelector('.np-art-fb'), t.artwork);
-  $('np-title').textContent = t.title;
+  // Music is always audio-only: never show a YouTube video iframe or frame.
+  $('np-art-square').hidden = false;
+  const ytWrap = $('yt-wrap');
+  if (ytWrap) ytWrap.hidden = true;
+  const ytPlayer = $('yt-player');
+  if (ytPlayer) ytPlayer.replaceChildren();
+  setArt($('np-art'), document.querySelector('.np-art-fb'), t.artwork);
+  setMarquee($('np-title'), t.title);
   $('np-artist').textContent = t.artist;
-  $('np-source').textContent = SOURCE_LABEL[t.source] || "Android's music";
+  $('np-source').textContent = audioSourceLabel(t);
+  applyTrackTint(t);
   setLyricsOpen(false);
   loadLyricsFor(t);
   const bg = $('np-bg');
@@ -1993,7 +2187,7 @@ function onTime(info) {
   timeLast = info || {};
   const lowEnd = document.body.classList.contains('low-end-mode');
   const now = Date.now();
-  if (lowEnd && now - timeLastApplied < 700) return;
+  if (lowEnd && now - timeLastApplied < 1000) return;
   if (timeRaf) return;
   timeRaf = requestAnimationFrame(() => {
     timeRaf = 0;
@@ -2032,10 +2226,23 @@ function closeNP() {
   document.body.classList.remove('np-open');
 }
 
+function positionTabIndicator() {
+  const nav = document.querySelector('.tabbar');
+  const active = document.querySelector('.tab.is-active');
+  const pill = $('tab-indicator');
+  if (!nav || !active || !pill) return;
+  const nr = nav.getBoundingClientRect();
+  const ar = active.getBoundingClientRect();
+  if (!ar.width) return;
+  pill.style.width = Math.round(ar.width) + 'px';
+  pill.style.transform = 'translateX(' + Math.round(ar.left - nr.left) + 'px)';
+}
+
 function setView(name) {
   state.view = name;
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + name));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.view === name));
+  positionTabIndicator();
   window.scrollTo({ top: 0 });
   if (name === 'library') {
     renderAccount();
@@ -2057,6 +2264,36 @@ function onTrack(track) {
     cache.touch(track);
   }
   if (track.source === 'youtube') openNP();
+}
+
+/** If audio extraction fails, use a free provider or skip to the next song. */
+let fallbackBusy = false;
+async function onPlaybackError(track) {
+  if (fallbackBusy) return;
+  const t = track || player.current;
+  if (!t) return;
+  if (t.source === 'youtube' || t.source === 'piped' || t.source === 'invidious') {
+    fallbackBusy = true;
+    try {
+      if (plugins.isEnabled('audius')) {
+        try {
+          const list = await audiusSearch(`${t.artist || ''} ${t.title || ''}`.trim(), 5);
+          const hit = pickBestMatch(list, t);
+          if (hit) {
+            toast('Audio extraction failed. Playing the Audius version…');
+            player.playList([hit], 0);
+            return;
+          }
+        } catch { /* skip below */ }
+      }
+      toast('Could not get audio for this song. Skipping…');
+      if (player.queue.length > 1) setTimeout(() => player.next(true), 700);
+    } finally {
+      fallbackBusy = false;
+    }
+    return;
+  }
+  toast('Could not play this. Try another one.');
 }
 
 function onPlayerState(e) {
@@ -2100,7 +2337,14 @@ function init() {
   player.addEventListener('time', (e) => onTime(e.detail || {}));
   player.addEventListener('buffer', () => onTime(player.timeInfo()));
   player.addEventListener('mode', updateModeButtons);
-  player.addEventListener('error', () => toast('Could not play this. Try another one.'));
+  player.addEventListener('source', (e) => {
+    const t = (e.detail && e.detail.track) || player.current;
+    if (!t) return;
+    const pill = $('np-source');
+    if (pill) pill.textContent = audioSourceLabel(t);
+    updateMini();
+  });
+  player.addEventListener('error', (e) => onPlaybackError(e && e.detail && e.detail.track));
   player.addEventListener('playblocked', () => toast('Tap play to start the music.'));
   player.addEventListener('queueend', async (e) => {
     const t = (e.detail && e.detail.track) || player.current;
@@ -2297,7 +2541,7 @@ function init() {
     toast('Saved data cleared. Reload the page.');
   });
 
-  /* Low-end device mode */
+  /* Low-end device mode + Glass quality */
   function lowEndReason() {
     const parts = [];
     try {
@@ -2308,11 +2552,15 @@ function init() {
         parts.push('saveData=' + !!(navigator.connection && navigator.connection.saveData));
         parts.push('reducedMotion=' + !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
       }
+      let lowRam = 'n/a';
       try {
         if (window.AndroidMusic && typeof window.AndroidMusic.isLowRamDevice === 'function') {
-          parts.push('androidLowRam=' + window.AndroidMusic.isLowRamDevice());
+          lowRam = String(window.AndroidMusic.isLowRamDevice());
         }
       } catch { /* ignore */ }
+      parts.push('androidLowRam=' + lowRam);
+      parts.push('fps=' + (localStorage.getItem('sonora:diag:fps') || 'measuring'));
+      parts.push('runtimeFpsLow=' + (localStorage.getItem('sonora:lowend:fpslow') === '1'));
     } catch { /* ignore */ }
     return parts.join(', ');
   }
@@ -2320,8 +2568,8 @@ function init() {
   function isLowEndAuto() {
     try {
       if (typeof navigator !== 'undefined') {
-        if ((navigator.hardwareConcurrency || 8) <= 4) return true;
-        if (navigator.deviceMemory && navigator.deviceMemory <= 3) return true;
+        if (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) return true;
+        if (navigator.deviceMemory && navigator.deviceMemory <= 4) return true;
         if (navigator.connection && navigator.connection.saveData) return true;
         if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
       }
@@ -2333,7 +2581,18 @@ function init() {
     const choice = (localStorage.getItem('sonora:lowend:v1') || 'auto');
     if (choice === 'on') return true;
     if (choice === 'off') return false;
-    return isLowEndAuto();
+    return isLowEndAuto() || localStorage.getItem('sonora:lowend:fpslow') === '1';
+  }
+  function applyGlassQuality() {
+    const choice = localStorage.getItem('sonora:glass:v1') || 'auto';
+    const low = lowEndShouldBeOn();
+    const lite = choice === 'lite' || low || (choice === 'auto' && isLowEndAuto());
+    document.body.classList.toggle('glass-lite', lite);
+    document.body.classList.toggle('glass-full', choice === 'full' && !low);
+    document.documentElement.classList.toggle('glass-lite', lite);
+    document.documentElement.classList.toggle('glass-full', choice === 'full' && !low);
+    const gsel = $('glass-quality');
+    if (gsel) gsel.value = choice;
   }
   function applyLowEndMode() {
     logLowEndReason();
@@ -2343,9 +2602,10 @@ function init() {
     // keep legacy perf class in sync
     document.body.classList.toggle('perf', on || (localStorage.getItem('sonora:perf:v1') === '1'));
     const status = $('lowend-status');
-    if (status) status.textContent = on ? 'Low-end mode is ON — heavy effects and prefetch reduced.' : 'Low-end mode is OFF.';
+    if (status) status.textContent = on ? 'Low-end mode is ON — Lite glass, fewer effects, slower progress updates.' : 'Low-end mode is OFF.';
     const sel = $('lowend-mode');
     if (sel) sel.value = localStorage.getItem('sonora:lowend:v1') || 'auto';
+    applyGlassQuality();
   }
   applyLowEndMode();
   const lowendSel = $('lowend-mode');
@@ -2353,6 +2613,12 @@ function init() {
     try { localStorage.setItem('sonora:lowend:v1', lowendSel.value); } catch { /* ignore */ }
     applyLowEndMode();
     toast(lowEndShouldBeOn() ? 'Low-end mode on.' : 'Low-end mode off.');
+  });
+  const glassSel = $('glass-quality');
+  if (glassSel) glassSel.addEventListener('change', () => {
+    try { localStorage.setItem('sonora:glass:v1', glassSel.value); } catch { /* ignore */ }
+    applyLowEndMode();
+    toast('Glass quality: ' + glassSel.value + '.');
   });
 
   /* Diagnostics */
@@ -2379,13 +2645,22 @@ function init() {
     const lowEndReason = localStorage.getItem('sonora:diag:lowendreason') || 'n/a';
     const spStatus = localStorage.getItem('sonora:diag:spotify') || 'n/a';
     const lines = [];
-    lines.push('Version: 1.0.29');
+    lines.push('Version: 1.0.30');
     lines.push('Google/YTM linked: ' + (gIn ? 'yes' : 'no') + ' (embedded=' + (embedded ? 'yes' : 'no') + ')');
     lines.push('Spotify linked: ' + (sIn ? 'yes' : 'no'));
-    lines.push('Low-end active: ' + (lowActive ? 'yes' : 'no'));
+    lines.push('Low-end active: ' + (lowActive ? 'yes' : 'no') + ' (glass=' + (localStorage.getItem('sonora:glass:v1') || 'auto') + ')');
     lines.push('Low-end reason: ' + lowEndReason);
+    lines.push('Measured FPS: ' + (localStorage.getItem('sonora:diag:fps') || 'n/a'));
     lines.push('Last notification error: ' + (lastNotif || 'none'));
     lines.push('Last Spotify auth: ' + spStatus);
+    try {
+      if (window.AndroidMusic) {
+        const step = typeof window.AndroidMusic.getLastSpotifyStep === 'function' ? window.AndroidMusic.getLastSpotifyStep() : '';
+        const http = typeof window.AndroidMusic.getLastSpotifyHttp === 'function' ? window.AndroidMusic.getLastSpotifyHttp() : '';
+        const err = typeof window.AndroidMusic.getLastSpotifyError === 'function' ? window.AndroidMusic.getLastSpotifyError() : '';
+        if (step || http || err) lines.push('Spotify native step: ' + (step || 'n/a') + ' | HTTP: ' + (http || 'n/a') + ' | error: ' + (err || 'none'));
+      }
+    } catch { /* ignore */ }
     lines.push('Last YTM liked count: ' + ytmLiked);
     lines.push('--- log (' + diagRead().length + ' lines) ---');
     for (const l of diagRead()) lines.push(l);
@@ -2420,6 +2695,30 @@ function init() {
       }
     } catch { toast('Could not post test notification.'); }
   });
+  /* Runtime FPS watchdog: a 2-second rAF sample detects sustained < 45 fps. */
+  function startFpsWatchdog() {
+    if (typeof requestAnimationFrame !== 'function') return;
+    let frames = 0;
+    const start = performance.now();
+    function sample(now) {
+      frames++;
+      const elapsed = now - start;
+      if (elapsed < 2000) { requestAnimationFrame(sample); return; }
+      const fps = Math.round((frames * 1000) / elapsed);
+      try { localStorage.setItem('sonora:diag:fps', String(fps)); } catch { /* ignore */ }
+      const choice = localStorage.getItem('sonora:lowend:v1') || 'auto';
+      if (choice === 'auto' && fps < 45) {
+        try { localStorage.setItem('sonora:lowend:fpslow', '1'); } catch { /* ignore */ }
+        try { window.diagLog && window.diagLog('FPS watchdog: ' + fps + ' fps < 45; low-end/Lite glass enabled. ' + lowEndReason()); } catch { /* ignore */ }
+        applyLowEndMode();
+      } else {
+        try { window.diagLog && window.diagLog('FPS sample: ' + fps + ' fps'); } catch { /* ignore */ }
+      }
+      renderDiag();
+    }
+    requestAnimationFrame(sample);
+  }
+  setTimeout(startFpsWatchdog, 600);
   renderDiag();
 
   /* Accounts & Sign-In (Google, Spotify) */
@@ -2462,6 +2761,8 @@ function init() {
   plugins.onChange(onPluginsChange);
 
   /* first renders */
+  positionTabIndicator();
+  window.addEventListener('resize', positionTabIndicator);
   renderGenres();
   renderReco();
   renderRecent();
