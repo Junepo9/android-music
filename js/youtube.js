@@ -6,8 +6,8 @@
    Google Drive app folder. The sign-in stays saved: a refresh token renews the
    access token without asking the user again.
 */
-import { cleanText } from './api.js?v=14';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=14';
+import { cleanText } from './api.js?v=15';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=15';
 
 const CLIENT_KEY = 'sonora:yt:client:v1';
 const TOKEN_KEY = 'sonora:yt:token:v1';
@@ -93,12 +93,83 @@ export function setEmbeddedCookies(cookies) {
     if (cookies) localStorage.setItem(COOKIE_KEY, String(cookies));
     else localStorage.removeItem(COOKIE_KEY);
   } catch { /* ignore */ }
+  try {
+    if (window.AndroidMusic && typeof window.AndroidMusic.setYouTubeCookies === 'function') {
+      window.AndroidMusic.setYouTubeCookies(cookies || '');
+    }
+  } catch { /* ignore */ }
 }
 export function getEmbeddedCookies() {
   try { return localStorage.getItem(COOKIE_KEY) || ''; } catch { return ''; }
 }
 export function isEmbeddedSignedIn() {
   try { return !!localStorage.getItem(COOKIE_KEY); } catch { return false; }
+}
+
+export function youtubeMusicFetch(path, bodyJson) {
+  try {
+    if (window.AndroidMusic && typeof window.AndroidMusic.youtubeMusicFetch === 'function') {
+      return window.AndroidMusic.youtubeMusicFetch(String(path || ''), String(bodyJson || ''));
+    }
+  } catch { /* ignore */ }
+  // PWA fallback: direct fetch (may be blocked by CORS).
+  return null;
+}
+
+function sapisidFromCookies(cookies) {
+  const m = String(cookies || '').match(/(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID|__Secure-1PAPISID)=([^;]+)/);
+  return m ? m[1].trim() : '';
+}
+
+export async function validateSession(cookies) {
+  const c = cookies || getEmbeddedCookies();
+  if (!c) return false;
+  // Use the native bridge to avoid CORS.
+  let res = null;
+  try {
+    const body = JSON.stringify({ context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20240101.01.00', hl: 'en', gl: 'US', user: { lockedSafetyMode: false } } } });
+    res = youtubeMusicFetch('/youtubei/v1/account/account_menu?prettyPrint=false', body);
+  } catch { res = null; }
+  if (res) {
+    try {
+      const data = JSON.parse(res);
+      if (data && !data.error) return true;
+    } catch { /* fall through */ }
+    // If native returned an HTTP error string, fail.
+    if (typeof res === 'string' && /40[13]/.test(res)) return false;
+  }
+  // Fallback: if no bridge, accept cookies presence (PWA).
+  if (!window.AndroidMusic) return !!c;
+  return false;
+}
+
+export async function fetchLikedVideos(limit = 50) {
+  const cookies = getEmbeddedCookies();
+  const body = JSON.stringify({
+    context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20240101.01.00', hl: 'en', gl: 'US', user: { lockedSafetyMode: false } } },
+    browseId: 'FEmusic_liked_videos',
+  });
+  const res = youtubeMusicFetch('/youtubei/v1/browse?prettyPrint=false', body);
+  if (!res) return [];
+  let data = null;
+  try { data = JSON.parse(res); } catch { return []; }
+  const out = [];
+  // Best-effort parse of musicShelfRenderer contents.
+  try {
+    const tabs = data && data.contents && data.contents.singleColumnBrowseResultsRenderer && data.contents.singleColumnBrowseResultsRenderer.tabs;
+    const section = tabs && tabs[0] && tabs[0].tabRenderer && tabs[0].tabRenderer.content;
+    const shelf = section && (section.sectionListRenderer || section.musicShelfRenderer);
+    const items = (shelf && (shelf.contents || (shelf.sectionListRenderer && shelf.sectionListRenderer.contents && shelf.sectionListRenderer.contents[0] && shelf.sectionListRenderer.contents[0].musicShelfRenderer && shelf.sectionListRenderer.contents[0].musicShelfRenderer.contents))) || [];
+    for (const it of items) {
+      const r = it && (it.musicResponsiveListItemRenderer || it);
+      if (!r) continue;
+      const title = (r.flexColumns && r.flexColumns[0] && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer.text && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer.text.runs && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer.text.runs[0] && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer.text.runs[0].text) || 'Untitled';
+      const artist = (r.flexColumns && r.flexColumns[1] && r.flexColumns[1].musicResponsiveListItemFlexColumnRenderer && r.flexColumns[1].musicResponsiveListItemFlexColumnRenderer.text && r.flexColumns[1].musicResponsiveListItemFlexColumnRenderer.text.runs && r.flexColumns[1].musicResponsiveListItemFlexColumnRenderer.text.runs[0] && r.flexColumns[1].musicResponsiveListItemFlexColumnRenderer.text.runs[0].text) || 'YouTube Music';
+      out.push({ key: 'ytm:' + title, source: 'youtube', id: '', title, artist, artwork: null, duration: 0, live: false });
+      if (out.length >= limit) break;
+    }
+  } catch { /* ignore */ }
+  return out;
 }
 
 function storeToken(accessToken, expiresIn, scope, profile, refreshToken) {
@@ -498,6 +569,13 @@ export async function savedPlaylists() {
 
 /** Tracks of a playlist. Use 'LL' for the user's liked music. */
 export async function playlistTracks(playlistId, limit = 50) {
+  if (isEmbeddedSignedIn() && String(playlistId) === 'LL') {
+    try {
+      const liked = await fetchLikedVideos(limit);
+      if (liked && liked.length) return liked;
+    } catch { /* fall through */ }
+    return [];
+  }
   const data = await ytGet('playlistItems', {
     part: 'snippet,contentDetails',
     playlistId: String(playlistId),

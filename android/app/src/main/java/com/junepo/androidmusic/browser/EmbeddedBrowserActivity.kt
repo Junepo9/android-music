@@ -35,6 +35,7 @@ class EmbeddedBrowserActivity : Activity() {
         const val EXTRA_RESULT_URL = "result_url"
         const val EXTRA_COOKIES = "cookies"
         const val EXTRA_TOKEN = "token"
+        const val EXTRA_LOGIN_JSON = "login_json"
         const val CALLBACK_PAGE = "https://junepo9.github.io/android-music/oauth/callback.html"
         const val SEARCH_ENGINE_URL = "https://www.google.com/search?q="
     }
@@ -169,9 +170,9 @@ class EmbeddedBrowserActivity : Activity() {
         val p = provider.lowercase()
         if (p == "spotify" || p == "") {
             if (url.contains("open.spotify.com") && !url.contains("accounts.spotify.com")) {
-                // Extract the access token from the page, then finish.
+                // Poll /get_access_token until a real (non-anonymous) token is available.
                 webView.evaluateJavascript(
-                    "(function(){try{fetch('https://open.spotify.com/get_access_token',{credentials:'include'}).then(function(r){return r.json();}).then(function(d){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken(JSON.stringify(d));}).catch(function(e){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');});}catch(e){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');}})();",
+                    "(function(){var tries=0;var max=20;function poll(){tries++;try{fetch('/get_access_token?reason=transport&productType=web_player',{credentials:'include'}).then(function(r){return r.json();}).then(function(d){if(d&&d.accessToken&&d.isAnonymous!==true){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken(JSON.stringify(d));}else if(tries<max){setTimeout(poll,600);}else{if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');}}).catch(function(e){if(tries<max)setTimeout(poll,600);else if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');});}catch(e){if(tries<max)setTimeout(poll,600);}}poll();})();",
                     null
                 )
                 return
@@ -191,6 +192,8 @@ class EmbeddedBrowserActivity : Activity() {
         val data = Intent()
         data.putExtra(EXTRA_PROVIDER, prov)
         try { data.putExtra(EXTRA_RESULT_URL, webView.url ?: "") } catch (e: Exception) { }
+        // Flush cookies first.
+        try { CookieManager.getInstance().flush() } catch (e: Exception) { }
         // Cookies
         try {
             val host = if (prov == "spotify") "https://open.spotify.com" else "https://music.youtube.com"
@@ -201,13 +204,18 @@ class EmbeddedBrowserActivity : Activity() {
                 if (!c2.isNullOrBlank()) data.putExtra(EXTRA_COOKIES, (data.getStringExtra(EXTRA_COOKIES) ?: "") + "; " + c2)
             }
         } catch (e: Exception) { }
-        // Token
+        // Token / login json
         if (tokenJson != null) {
+            try { data.putExtra(EXTRA_LOGIN_JSON, tokenJson) } catch (e: Exception) { }
             try {
                 val o = JSONObject(tokenJson)
                 var at = o.optString("accessToken", "")
                 if (at.isBlank()) at = o.optString("access_token", "")
                 if (at.isNotBlank()) data.putExtra(EXTRA_TOKEN, at)
+                var cid = o.optString("clientId", "")
+                if (cid.isNotBlank()) data.putExtra("client_id", cid)
+                var exp = o.optLong("expirationTimestampMs", 0L)
+                if (exp > 0) data.putExtra("expires_at", exp)
             } catch (e: Exception) { }
         }
         setResult(RESULT_OK, data)

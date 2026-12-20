@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=14';
-import * as lyrics from './lyrics.js?v=14';
-import { Player } from './player.js?v=14';
-import * as cache from './cache.js?v=14';
+} from './api.js?v=15';
+import * as lyrics from './lyrics.js?v=15';
+import { Player } from './player.js?v=15';
+import * as cache from './cache.js?v=15';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -15,20 +15,22 @@ import {
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
   setEmbeddedCookies as ytSetEmbeddedCookies,
-} from './youtube.js?v=14';
+  validateSession as ytValidateSession,
+  fetchLikedVideos as ytFetchLikedVideos,
+} from './youtube.js?v=15';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
   signInWithToken as spSignInWithToken,
-} from './spotify.js?v=14';
-import * as plugins from './plugins.js?v=14';
-import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=14';
-import * as account from './account.js?v=14';
+} from './spotify.js?v=15';
+import * as plugins from './plugins.js?v=15';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=15';
+import * as account from './account.js?v=15';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=14';
+} from './dom.js?v=15';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1184,7 +1186,11 @@ async function onAccountSignIn(loginHint = '') {
   try {
     if (canOpenEmbedded()) {
       const payload = await openEmbeddedLogin('google', 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F');
-      ytSetEmbeddedCookies((payload && payload.cookies) || '');
+      const cookies = (payload && payload.cookies) || '';
+      // Validate the session before marking linked.
+      const ok = await ytValidateSession(cookies);
+      if (!ok) throw new Error('Google session could not be verified. Try again.');
+      ytSetEmbeddedCookies(cookies);
       resetYTState();
       renderAccount();
       toast('Signed in. Your music is linked.');
@@ -1334,7 +1340,7 @@ async function onSyncNow() {
   renderAccount();
   if (res && res.ok) toast('Account synced.');
   else if (res && res.error) toast(res.error);
-  else if (res && res.skipped) toast('Your Google session ended. Sign in again.');
+  else if (res && res.skipped) toast('Sync needs a Google sign-in on the web. Your Google account stays linked for YouTube Music.');
 }
 
 function refreshAfterSync() {
@@ -1513,14 +1519,10 @@ async function onSpotifySignIn() {
   try {
     if (canOpenEmbedded()) {
       const payload = await openEmbeddedLogin('spotify', 'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F');
-      if (payload && payload.token) {
-        await spSignInWithToken(payload.token);
-      } else if (payload && payload.cookies) {
-        // Fall back: try to read the token from cookies is not possible; require token.
-        throw new Error('Spotify did not return a token. Try again.');
-      } else {
-        throw new Error('Spotify did not return a token. Try again.');
-      }
+      const accessToken = (payload && (payload.accessToken || payload.token)) || '';
+      if (!accessToken) throw new Error('Spotify did not return a token. Try again.');
+      await spSignInWithToken(payload);
+      // Validate profile actually loaded (spSignInWithToken already fetches /v1/me).
       resetSpotifyState();
       renderAccount();
       loadSpotifyPlaylists();
@@ -1888,12 +1890,17 @@ function updateNP() {
 
 let timeRaf = 0;
 let timeLast = null;
+let timeLastApplied = 0;
 
 function onTime(info) {
   timeLast = info || {};
+  const lowEnd = document.body.classList.contains('low-end-mode');
+  const now = Date.now();
+  if (lowEnd && now - timeLastApplied < 700) return;
   if (timeRaf) return;
   timeRaf = requestAnimationFrame(() => {
     timeRaf = 0;
+    timeLastApplied = Date.now();
     applyTime(timeLast || {});
   });
 }
@@ -2136,6 +2143,21 @@ function init() {
     toast('Offline songs cleared.');
   });
 
+  /* Settings panel open/close */
+  const openSettingsBtn = $('open-settings-btn');
+  const settingsSheet = $('settings-sheet');
+  function openSettings() { if (settingsSheet) settingsSheet.hidden = false; }
+  function closeSettings() { if (settingsSheet) settingsSheet.hidden = true; }
+  if (openSettingsBtn) openSettingsBtn.addEventListener('click', openSettings);
+  const settingsClose = $('settings-sheet-close');
+  if (settingsClose) settingsClose.addEventListener('click', closeSettings);
+  const settingsScrim = $('settings-sheet-scrim');
+  if (settingsScrim) settingsScrim.addEventListener('click', closeSettings);
+  const settingsGoAccounts = $('settings-go-accounts');
+  if (settingsGoAccounts) settingsGoAccounts.addEventListener('click', () => { closeSettings(); setView('library'); });
+  const settingsOpenPlugins = $('settings-open-plugins');
+  if (settingsOpenPlugins) settingsOpenPlugins.addEventListener('click', () => { closeSettings(); openPlugins(); });
+
   /* Settings */
   const perfToggle = $('perf-toggle');
   const perfOn = localStorage.getItem('sonora:perf:v1') === '1';
@@ -2165,6 +2187,43 @@ function init() {
     if (!confirm('Clear all saved data? This cannot be undone.')) return;
     try { localStorage.clear(); } catch { /* ignore */ }
     toast('Saved data cleared. Reload the page.');
+  });
+
+  /* Low-end device mode */
+  function isLowEndAuto() {
+    try {
+      if (typeof navigator !== 'undefined') {
+        if ((navigator.hardwareConcurrency || 8) <= 4) return true;
+        if (navigator.deviceMemory && navigator.deviceMemory <= 3) return true;
+        if (navigator.connection && navigator.connection.saveData) return true;
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
+      }
+    } catch { /* ignore */ }
+    try { if (window.AndroidMusic && typeof window.AndroidMusic.isLowRamDevice === 'function' && window.AndroidMusic.isLowRamDevice()) return true; } catch { /* ignore */ }
+    return false;
+  }
+  function lowEndShouldBeOn() {
+    const choice = (localStorage.getItem('sonora:lowend:v1') || 'auto');
+    if (choice === 'on') return true;
+    if (choice === 'off') return false;
+    return isLowEndAuto();
+  }
+  function applyLowEndMode() {
+    const on = lowEndShouldBeOn();
+    document.body.classList.toggle('low-end-mode', on);
+    // keep legacy perf class in sync
+    document.body.classList.toggle('perf', on || (localStorage.getItem('sonora:perf:v1') === '1'));
+    const status = $('lowend-status');
+    if (status) status.textContent = on ? 'Low-end mode is ON — heavy effects and prefetch reduced.' : 'Low-end mode is OFF.';
+    const sel = $('lowend-mode');
+    if (sel) sel.value = localStorage.getItem('sonora:lowend:v1') || 'auto';
+  }
+  applyLowEndMode();
+  const lowendSel = $('lowend-mode');
+  if (lowendSel) lowendSel.addEventListener('change', () => {
+    try { localStorage.setItem('sonora:lowend:v1', lowendSel.value); } catch { /* ignore */ }
+    applyLowEndMode();
+    toast(lowEndShouldBeOn() ? 'Low-end mode on.' : 'Low-end mode off.');
   });
 
   /* Accounts & Sign-In (Google, Spotify) */

@@ -189,17 +189,33 @@ public class MainActivity extends Activity {
         final String provider = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_PROVIDER);
         final String cookies = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_COOKIES);
         final String token = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_TOKEN);
+        final String loginJson = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_LOGIN_JSON);
         main.post(new Runnable() {
             @Override public void run() {
                 if (wv == null) return;
                 // New direct (cookie/token) login result from the embedded browser.
-                if (provider != null && (cookies != null || token != null)) {
+                if (provider != null && (cookies != null || token != null || loginJson != null)) {
                     try {
                         JSONObject o = new JSONObject();
                         o.put("provider", provider);
                         if (url != null) o.put("url", url);
                         if (cookies != null) o.put("cookies", cookies);
                         if (token != null) o.put("token", token);
+                        if (loginJson != null) {
+                            try {
+                                JSONObject lj = new JSONObject(loginJson);
+                                if (lj.has("accessToken")) o.put("accessToken", lj.optString("accessToken"));
+                                if (lj.has("clientId")) o.put("clientId", lj.optString("clientId"));
+                                if (lj.has("sp_dc")) o.put("sp_dc", lj.optString("sp_dc"));
+                                if (lj.has("sp_key")) o.put("sp_key", lj.optString("sp_key"));
+                                if (lj.has("expirationTimestampMs")) o.put("expiresAt", lj.optLong("expirationTimestampMs"));
+                            } catch (Throwable ignored2) { o.put("loginJson", loginJson); }
+                        }
+                        // also pass through client_id / expires_at extras if present
+                        String cid = data.getStringExtra("client_id");
+                        if (cid != null) o.put("clientId", cid);
+                        long exp = data.getLongExtra("expires_at", 0L);
+                        if (exp > 0) o.put("expiresAt", exp);
                         String js = "window.handleEmbeddedLogin && window.handleEmbeddedLogin(" + o.toString() + ")";
                         wv.evaluateJavascript(js, null);
                     } catch (Throwable ignored) { }
@@ -594,6 +610,80 @@ public class MainActivity extends Activity {
             }
             emit("{\"type\":\"cleared\"}");
         }
+
+        @JavascriptInterface
+        public void setYouTubeCookies(final String cookies) {
+            try { prefs.edit().putString("ytcookies", cookies == null ? "" : cookies).apply(); } catch (Exception ignored) { }
+        }
+
+        @JavascriptInterface
+        public String getYouTubeCookies() {
+            try { return prefs.getString("ytcookies", ""); } catch (Exception e) { return ""; }
+        }
+
+        @JavascriptInterface
+        public boolean isLowRamDevice() {
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                if (am != null) return am.isLowRamDevice();
+            } catch (Exception ignored) { }
+            return false;
+        }
+
+        @JavascriptInterface
+        public String youtubeMusicFetch(final String path, final String bodyJson) {
+            try {
+                String cookies = "";
+                try { cookies = prefs.getString("ytcookies", ""); } catch (Exception ignored) { }
+                // SAPISID
+                String sapisid = extractCookie(cookies, "SAPISID");
+                if (sapisid.isEmpty()) sapisid = extractCookie(cookies, "__Secure-3PAPISID");
+                if (sapisid.isEmpty()) sapisid = extractCookie(cookies, "__Secure-1PAPISID");
+                long ts = System.currentTimeMillis() / 1000L;
+                String toHash = ts + " " + sapisid + " " + "https://music.youtube.com";
+                String sha1 = sha1Hex(toHash);
+                String auth = "SAPISIDHASH " + ts + "_" + sha1;
+
+                String p = (path == null || path.isEmpty()) ? "/" : path;
+                if (!p.startsWith("/")) p = "/" + p;
+                java.net.URL u = new java.net.URL("https://music.youtube.com" + p);
+                java.net.HttpURLConnection con = (java.net.HttpURLConnection) u.openConnection();
+                con.setRequestMethod("POST");
+                con.setDoOutput(true);
+                con.setConnectTimeout(20000);
+                con.setReadTimeout(20000);
+                con.setRequestProperty("Content-Type", "application/json");
+                con.setRequestProperty("Cookie", cookies);
+                con.setRequestProperty("Authorization", auth);
+                con.setRequestProperty("X-Goog-AuthUser", "0");
+                con.setRequestProperty("Origin", "https://music.youtube.com");
+                con.setRequestProperty("Referer", "https://music.youtube.com/");
+                con.setRequestProperty("X-YouTube-Client-Name", "67");
+                con.setRequestProperty("X-YouTube-Client-Version", "1.20240101.01.00");
+                byte[] b = (bodyJson == null ? "{}" : bodyJson).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                java.io.OutputStream os = con.getOutputStream();
+                os.write(b);
+                os.flush();
+                os.close();
+                int code = con.getResponseCode();
+                java.io.InputStream is = (code >= 200 && code < 300) ? con.getInputStream() : con.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (is != null) {
+                    java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8));
+                    String line;
+                    while ((line = br.readLine()) != null) { sb.append(line); }
+                    br.close();
+                }
+                con.disconnect();
+                if (code >= 400) {
+                    return "{\"status\":" + code + ",\"error\":\"HTTP " + code + "\"}";
+                }
+                if (sb.length() == 0) return "{}";
+                return sb.toString();
+            } catch (Exception e) {
+                return "{\"error\":\"" + (e.getMessage() == null ? "fetch failed" : e.getMessage().replace("\"", "\\\"")) + "\"}";
+            }
+        }
     }
 
     private String extFor(String mime, String url) {
@@ -699,5 +789,28 @@ public class MainActivity extends Activity {
         } finally {
             if (con != null) con.disconnect();
         }
+    }
+
+
+    private String extractCookie(String cookies, String name) {
+        if (cookies == null || name == null) return "";
+        String[] parts = cookies.split(";");
+        for (String part : parts) {
+            String t = part.trim();
+            if (t.toLowerCase().startsWith(name.toLowerCase() + "=")) {
+                return t.substring(name.length() + 1).trim();
+            }
+        }
+        return "";
+    }
+
+    private String sha1Hex(String input) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-1");
+            byte[] d = md.digest((input == null ? "" : input).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte x : d) sb.append(String.format("%02x", x));
+            return sb.toString();
+        } catch (Exception e) { return ""; }
     }
 }

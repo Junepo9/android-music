@@ -247,22 +247,11 @@
       <section class="block" id="settings-block">
         <div class="block-head"><h2>Settings</h2></div>
         <div class="yt-card">
-          <label class="switch">
-            <input type="checkbox" id="perf-toggle">
-            <span>Performance mode (less blur, faster on low-end phones)</span>
-          </label>
-          <label class="switch">
-            <input type="checkbox" id="motion-toggle" checked>
-            <span>Animated cover art while playing</span>
-          </label>
+          <p class="hint">Open the Settings panel for performance, playback, accounts, plugins, storage and about.</p>
           <div class="yt-actions">
+            <button class="btn primary" id="open-settings-btn" type="button">Open Settings</button>
             <button class="btn ghost" id="open-plugins-btn" type="button"><svg><use href="#i-plugin"/></svg>Plugin Manager</button>
           </div>
-          <div class="yt-actions">
-            <button class="btn ghost" id="clear-offline-btn" type="button">Clear offline songs</button>
-            <button class="btn ghost" id="clear-data-btn" type="button">Clear saved data</button>
-          </div>
-          <p class="hint">Performance mode turns off blur and heavy effects. It helps low-end phones run smoothly.</p>
         </div>
       </section>
 
@@ -393,12 +382,63 @@
     </div>
   </div>
 
+  <!-- SETTINGS PANEL -->
+  <div id="settings-sheet" class="sheet settings-sheet" hidden>
+    <div class="sheet-scrim" id="settings-sheet-scrim"></div>
+    <div class="sheet-card settings-card" role="dialog" aria-modal="true" aria-label="Settings">
+      <div class="sheet-head">
+        <button class="icon-btn" id="settings-sheet-close" type="button" aria-label="Close"><svg><use href="#i-x"/></svg></button>
+        <div class="sheet-title"><strong>Settings</strong><span>Android's music</span></div>
+        <span></span>
+      </div>
+      <div class="settings-body">
+        <section class="settings-section">
+          <h3>Performance</h3>
+          <label class="field"><span>Low-end device mode</span>
+            <select id="lowend-mode" class="settings-select">
+              <option value="auto">Auto (recommended)</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          <p class="hint" id="lowend-status">Low-end mode is OFF.</p>
+          <label class="switch"><input type="checkbox" id="perf-toggle"><span>Performance mode (less blur, faster)</span></label>
+          <label class="switch"><input type="checkbox" id="motion-toggle" checked><span>Animated cover art while playing</span></label>
+        </section>
+        <section class="settings-section">
+          <h3>Playback &amp; Audio</h3>
+          <p class="hint">Volume and playback controls are in the player. Low-end mode reduces progress updates.</p>
+        </section>
+        <section class="settings-section">
+          <h3>Accounts &amp; Sync</h3>
+          <p class="hint">Manage Google and Spotify accounts in Library.</p>
+          <div class="yt-actions"><button class="btn ghost" id="settings-go-accounts" type="button">Open Accounts</button></div>
+        </section>
+        <section class="settings-section">
+          <h3>Plugins</h3>
+          <div class="yt-actions"><button class="btn ghost" id="settings-open-plugins" type="button"><svg><use href="#i-plugin"/></svg>Plugin Manager</button></div>
+        </section>
+        <section class="settings-section">
+          <h3>Storage &amp; Cache</h3>
+          <div class="yt-actions">
+            <button class="btn ghost" id="clear-offline-btn" type="button">Clear offline songs</button>
+            <button class="btn ghost" id="clear-data-btn" type="button">Clear saved data</button>
+          </div>
+        </section>
+        <section class="settings-section">
+          <h3>About</h3>
+          <p class="hint">Android's music v1.0.22</p>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </div>
 
 <input type="file" id="file-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" multiple hidden>
 <input type="file" id="folder-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" webkitdirectory multiple hidden>
 
-<script type="module" src="js/app.js?v=14"></script>
+<script type="module" src="js/app.js?v=15"></script>
 </body>
 </html>

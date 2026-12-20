@@ -5,8 +5,8 @@
    YouTube). The Spotify Web Playback SDK is not used (it does not work for free
    accounts or inside a WebView).
 */
-import { cleanText } from './api.js?v=14';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=14';
+import { cleanText } from './api.js?v=15';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=15';
 
 const CLIENT_KEY = 'sonora:sp:client:v1';
 const TOKEN_KEY = 'sonora:sp:token:v1';
@@ -209,12 +209,17 @@ export async function connect() {
 }
 
 /** Sign in from an embedded-browser extracted access token (no Client ID needed). */
-export async function signInWithToken(accessToken) {
-  const t = String(accessToken || '').trim();
-  if (!t) throw new Error('No Spotify token returned.');
-  const profile = await fetchProfile(t);
-  if (!profile) throw new Error('Could not read your Spotify profile. Try again.');
-  return storeToken(t, 3600, SCOPES, profile, '');
+export async function signInWithToken(payload) {
+  const accessToken = (typeof payload === 'string')
+    ? payload.trim()
+    : String((payload && (payload.accessToken || payload.token)) || '').trim();
+  if (!accessToken) throw new Error('Spotify did not return a token. Try again.');
+  const expiresIn = (payload && (payload.expiresAt || payload.expires_at))
+    ? Math.max(60, Math.round(((payload.expiresAt || payload.expires_at) - Date.now()) / 1000))
+    : 3600;
+  const profile = await fetchProfile(accessToken);
+  if (!profile) throw new Error('Could not read your Spotify profile (HTTP status check failed). Try again.');
+  return storeToken(accessToken, expiresIn, SCOPES, profile, '');
 }
 
 /* ---------- Web API ---------- */
