@@ -439,8 +439,8 @@ public class PlaybackService extends Service {
             big.setImageViewResource(R.id.notif_toggle, toggleIcon);
 
             RemoteViews small = new RemoteViews(pkg, R.layout.notification_player_compact);
-            if (art != null) small.setImageViewBitmap(R.id.notif_art_c, art);
-            else small.setImageViewResource(R.id.notif_art_c, R.mipmap.ic_launcher);
+            if (art != null) small.setImageViewBitmap(R.id.notif_open_c, art);
+            else small.setImageViewResource(R.id.notif_open_c, R.mipmap.ic_launcher);
             small.setTextViewText(R.id.notif_title_c, shownTitle);
             small.setTextViewText(R.id.notif_artist_c, artist);
             if (live) {
