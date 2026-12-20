@@ -1277,3 +1277,38 @@ body.np-open #mini { display: none !important; }
 /* v1.0.28: keep scrollable content clear of mini-player + tab bar */
 .view, .settings-body, .pm-list { padding-bottom: calc(72px + 64px + env(safe-area-inset-bottom, 0px) + 16px); }
 .toast { z-index: 99999 !important; }
+
+/* v1.0.29: animations and transitions (disabled in low-end mode) */
+@keyframes sonora-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes sonora-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sonora-slide-up { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes sonora-scale { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes sonora-pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes sonora-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes sonora-shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+@keyframes sonora-marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+
+.view.is-active { animation: sonora-fade .18s ease-out; }
+.track-row, .card { animation: sonora-rise .22s ease-out both; }
+.sheet-card { animation: sonora-slide-up .22s ease-out; }
+.toast { animation: sonora-slide-up .18s ease-out; }
+.np-art-square.is-playing img, .mini-art.is-playing { animation: sonora-float 4s ease-in-out infinite; }
+.play-btn.is-playing, .mini-play { animation: sonora-pulse 1.6s ease-in-out infinite; }
+.np-seek, .seek { transition: width .2s ease, background .2s ease; }
+.mini { transition: transform .2s ease, opacity .2s ease; }
+body.np-open .mini { transition: none; }
+.skeleton { background: linear-gradient(90deg, rgba(255,255,255,.06) 25%, rgba(255,255,255,.12) 50%, rgba(255,255,255,.06) 75%); background-size: 200% 100%; animation: sonora-shimmer 1.2s linear infinite; }
+.marquee { display: inline-block; white-space: nowrap; animation: sonora-marquee 8s linear infinite; }
+* { transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+
+/* v1.0.29: low-end mode removes heavy effects */
+body.low-end-mode *, html.low-end-mode * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  filter: none !important;
+  animation: none !important;
+  transition: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+body.low-end-mode .np-bg, html.low-end-mode .np-bg { background: #05050a !important; }

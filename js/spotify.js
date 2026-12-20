@@ -5,8 +5,8 @@
    YouTube). The Spotify Web Playback SDK is not used (it does not work for free
    accounts or inside a WebView).
 */
-import { cleanText } from './api.js?v=21';
-import { callbackUrl, makePkce, randomToken, runAuth, canOpenExternal } from './oauth.js?v=21';
+import { cleanText } from './api.js?v=22';
+import { callbackUrl, makePkce, randomToken, runAuth, canOpenExternal } from './oauth.js?v=22';
 
 // Default Spotify Client ID. Register an app at https://developer.spotify.com/dashboard
 // and paste its Client ID here. No Client ID paste UI is shipped.
@@ -272,6 +272,7 @@ export async function signInWithToken(payload) {
     : String((payload && (payload.accessToken || payload.token)) || '').trim();
   if (!accessToken) throw new Error('Spotify did not return a token. Try again.');
   const clientId = (payload && (payload.clientId || payload.client_id)) ? String(payload.clientId || payload.client_id).trim() : '';
+  const clientToken = (payload && (payload.clientToken || payload.client_token)) ? String(payload.clientToken || payload.client_token).trim() : '';
   const cookie = (payload && (payload.cookies || payload.cookie)) ? String(payload.cookies || payload.cookie) : '';
   const spDc = (payload && payload.sp_dc) ? String(payload.sp_dc).trim() : spDcFromCookie(cookie);
   const expiresAt = (payload && (payload.expiresAt || payload.expires_at)) ? Number(payload.expiresAt || payload.expires_at) : 0;
@@ -282,6 +283,7 @@ export async function signInWithToken(payload) {
   if (!profile) throw new Error('Could not read your Spotify profile (HTTP status check failed). Try again.');
   const rec = storeToken(accessToken, expiresIn, SCOPES, profile, '');
   if (clientId) rec.client_id = clientId;
+  if (clientToken) rec.client_token = clientToken;
   if (cookie) rec.cookie = cookie;
   if (spDc) rec.sp_dc = spDc;
   if (expiresAt > 0) rec.expires_at = expiresAt;

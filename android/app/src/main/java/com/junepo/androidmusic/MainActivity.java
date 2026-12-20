@@ -219,6 +219,7 @@ public class MainActivity extends Activity {
                                 if (lj.has("clientId")) o.put("clientId", lj.optString("clientId"));
                                 if (lj.has("sp_dc")) o.put("sp_dc", lj.optString("sp_dc"));
                                 if (lj.has("sp_key")) o.put("sp_key", lj.optString("sp_key"));
+                                if (lj.has("clientToken")) o.put("clientToken", lj.optString("clientToken"));
                                 if (lj.has("expirationTimestampMs")) o.put("expiresAt", lj.optLong("expirationTimestampMs"));
                             } catch (Throwable ignored2) { o.put("loginJson", loginJson); }
                         }
@@ -829,8 +830,32 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface
+    public String getLastSpotifyStep() {
+        try { return getSharedPreferences("diag", MODE_PRIVATE).getString("lastSpotifyStep", ""); }
+        catch (Exception e) { return ""; }
+    }
+
+    @JavascriptInterface
     public String getLastSpotifyHttp() {
         try { return getSharedPreferences("diag", MODE_PRIVATE).getString("lastSpotifyHttp", ""); }
+        catch (Exception e) { return ""; }
+    }
+
+    @JavascriptInterface
+    public String getLastSpotifyError() {
+        try { return getSharedPreferences("diag", MODE_PRIVATE).getString("lastSpotifyError", ""); }
+        catch (Exception e) { return ""; }
+    }
+
+    @JavascriptInterface
+    public String getLastGoogleStep() {
+        try { return getSharedPreferences("diag", MODE_PRIVATE).getString("lastGoogleStep", ""); }
+        catch (Exception e) { return ""; }
+    }
+
+    @JavascriptInterface
+    public String getLastGoogleError() {
+        try { return getSharedPreferences("diag", MODE_PRIVATE).getString("lastGoogleError", ""); }
         catch (Exception e) { return ""; }
     }
 
@@ -844,6 +869,29 @@ public class MainActivity extends Activity {
     public String spotifyGetAccessToken(final String cookie) {
         try {
             String c = cookie == null ? "" : cookie;
+            String clientToken = "";
+            try {
+                java.net.URL ctu = new java.net.URL("https://clienttoken.spotify.com/v1/clienttoken");
+                java.net.HttpURLConnection ctc = (java.net.HttpURLConnection) ctu.openConnection();
+                ctc.setRequestMethod("POST");
+                ctc.setConnectTimeout(20000);
+                ctc.setReadTimeout(20000);
+                ctc.setRequestProperty("Content-Type", "application/json");
+                ctc.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+                ctc.setDoOutput(true);
+                byte[] ctb = "{\"client_data\":{\"client_version\":\"1.2.40.145.g0d0c5b3a\",\"client_id\":\"d8a5ed958d274c2e8ee717e6a4b097cd\",\"js_sdk_data\":{\"device_brand\":\"unknown\",\"device_model\":\"unknown\",\"os\":\"windows\",\"os_version\":\"NT 10.0\"}}}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                ctc.getOutputStream().write(ctb);
+                if (ctc.getResponseCode() >= 200 && ctc.getResponseCode() < 300) {
+                    StringBuilder ctsb = new StringBuilder();
+                    java.io.BufferedReader ctbr = new java.io.BufferedReader(new java.io.InputStreamReader(ctc.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
+                    String ctl; while ((ctl = ctbr.readLine()) != null) ctsb.append(ctl);
+                    ctbr.close();
+                    org.json.JSONObject cto = new org.json.JSONObject(ctsb.toString());
+                    org.json.JSONObject granted = cto.optJSONObject("granted_token");
+                    if (granted != null) clientToken = granted.optString("token", "");
+                }
+                ctc.disconnect();
+            } catch (Exception ignored) { }
             java.net.URL u = new java.net.URL("https://open.spotify.com/get_access_token?reason=transport&productType=web_player");
             java.net.HttpURLConnection con = (java.net.HttpURLConnection) u.openConnection();
             con.setRequestMethod("GET");
@@ -855,6 +903,7 @@ public class MainActivity extends Activity {
             con.setRequestProperty("app-platform", "WebPlayer");
             con.setRequestProperty("origin", "https://open.spotify.com");
             con.setRequestProperty("referer", "https://open.spotify.com/");
+            if (!clientToken.isEmpty()) con.setRequestProperty("client-token", clientToken);
             int code = con.getResponseCode();
             java.io.InputStream is = (code >= 200 && code < 300) ? con.getInputStream() : con.getErrorStream();
             StringBuilder sb = new StringBuilder();

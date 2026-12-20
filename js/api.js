@@ -418,3 +418,135 @@ export async function radioSearch(query, limit = 30, signal) {
   const raw = await radioRequest({ name: query }, Math.max(limit * 3, 60), signal);
   return usableStations(raw).slice(0, limit);
 }
+
+/* ---------- Piped / Invidious / iTunes providers ---------- */
+
+const PIPED_INSTANCES = [
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi.adminforge.de',
+];
+const INVIDIOUS_INSTANCES = [
+  'https://inv.nadeko.net',
+  'https://invidious.nerdvpn.de',
+];
+
+function pickAudioStream(streams) {
+  if (!Array.isArray(streams) || !streams.length) return '';
+  const audio = streams.filter((s) => s && s.url);
+  if (!audio.length) return '';
+  audio.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+  const opus = audio.find((s) => /opus/i.test(String(s.mimeType || s.type || '')));
+  return (opus || audio[0]).url;
+}
+
+export async function pipedSearch(query, limit = 10, signal) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  for (const base of PIPED_INSTANCES) {
+    try {
+      const res = await fetch(base + '/search?q=' + encodeURIComponent(q) + '&filter=music_songs', { signal });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const items = Array.isArray(data) ? data : (data && (data.items || data.results || []));
+      const out = [];
+      for (const item of items || []) {
+        if (out.length >= limit) break;
+        const id = item && (item.url || item.id || '').toString().replace(/^.*v=|^.*\//, '');
+        if (!id) continue;
+        // Fetch streams for the selected video.
+        let streamUrl = '';
+        try {
+          const sr = await fetch(base + '/streams/' + encodeURIComponent(id), { signal });
+          if (sr.ok) {
+            const sd = await sr.json();
+            streamUrl = pickAudioStream(sd && (sd.audioStreams || sd.audio_streams || []));
+          }
+        } catch { /* stream fetch is optional */ }
+        if (!streamUrl) continue;
+        out.push({
+          key: 'piped:' + id,
+          source: 'piped',
+          id,
+          title: cleanText(item.title) || 'Untitled',
+          artist: cleanText(item.uploaderName || item.uploader || item.channel || 'YouTube'),
+          album: '',
+          artwork: (item.thumbnail || item.thumbnails && item.thumbnails[0] && item.thumbnails[0].url) || null,
+          duration: Number(item.duration) || 0,
+          live: false,
+          url: streamUrl,
+        });
+      }
+      if (out.length) return out;
+    } catch { /* try next instance */ }
+  }
+  return [];
+}
+
+export async function invidiousSearch(query, limit = 10, signal) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  for (const base of INVIDIOUS_INSTANCES) {
+    try {
+      const res = await fetch(base + '/api/v1/search?q=' + encodeURIComponent(q) + '&type=video', { signal });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const items = Array.isArray(data) ? data : (data && (data.items || []));
+      const out = [];
+      for (const item of items || []) {
+        if (out.length >= limit) break;
+        const id = item && item.videoId;
+        if (!id) continue;
+        let streamUrl = '';
+        try {
+          const vr = await fetch(base + '/api/v1/videos/' + encodeURIComponent(id), { signal });
+          if (vr.ok) {
+            const vd = await vr.json();
+            const streams = vd && (vd.adaptiveFormats || vd.formatStreams || []);
+            const audio = (Array.isArray(streams) ? streams : []).filter((s) => s && /audio/i.test(String(s.type || s.mimeType || '')) && s.url);
+            audio.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+            if (audio.length) streamUrl = audio[0].url;
+          }
+        } catch { /* optional */ }
+        if (!streamUrl) continue;
+        out.push({
+          key: 'invidious:' + id,
+          source: 'invidious',
+          id,
+          title: cleanText(item.title) || 'Untitled',
+          artist: cleanText(item.author) || 'YouTube',
+          album: '',
+          artwork: (item.videoThumbnails && item.videoThumbnails[0] && item.videoThumbnails[0].url) || null,
+          duration: Number(item.lengthSeconds) || 0,
+          live: false,
+          url: streamUrl,
+        });
+      }
+      if (out.length) return out;
+    } catch { /* try next */ }
+  }
+  return [];
+}
+
+export async function itunesSearch(query, limit = 10, signal) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const data = await getJSON(ITUNES_BASE + '/search?term=' + encodeURIComponent(q) + '&entity=song&limit=' + encodeURIComponent(limit), { signal });
+  const results = (data && Array.isArray(data.results)) ? data.results : [];
+  return results.map((entry) => {
+    const id = entry && entry.trackId;
+    if (!id) return null;
+    return {
+      key: 'itunes:' + id,
+      source: 'itunes',
+      id: String(id),
+      title: cleanText(entry.trackName) || 'Untitled',
+      artist: cleanText(entry.artistName) || 'Unknown artist',
+      album: cleanText(entry.collectionName) || '',
+      artwork: (entry.artworkUrl100 || '').replace(/100x100bb/, '400x400bb'),
+      duration: entry.trackTimeMillis ? Math.round(entry.trackTimeMillis / 1000) : 0,
+      live: false,
+      url: entry.previewUrl || '',
+      preview: true,
+    };
+  }).filter(Boolean);
+}

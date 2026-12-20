@@ -3,10 +3,11 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=21';
-import * as lyrics from './lyrics.js?v=21';
-import { Player } from './player.js?v=21';
-import * as cache from './cache.js?v=21';
+  pipedSearch, invidiousSearch, itunesSearch,
+} from './api.js?v=22';
+import * as lyrics from './lyrics.js?v=22';
+import { Player } from './player.js?v=22';
+import * as cache from './cache.js?v=22';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn, isEmbeddedSignedIn as ytIsEmbeddedSignedIn,
@@ -17,20 +18,20 @@ import {
   setEmbeddedCookies as ytSetEmbeddedCookies,
   validateSession as ytValidateSession,
   fetchLikedVideos as ytFetchLikedVideos,
-} from './youtube.js?v=21';
+} from './youtube.js?v=22';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
   signInWithToken as spSignInWithToken,
-} from './spotify.js?v=21';
-import * as plugins from './plugins.js?v=21';
-import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=21';
-import * as account from './account.js?v=21';
+} from './spotify.js?v=22';
+import * as plugins from './plugins.js?v=22';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=22';
+import * as account from './account.js?v=22';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=21';
+} from './dom.js?v=22';
 
 const $ = (id) => document.getElementById(id);
 
@@ -750,7 +751,37 @@ function renderSearchHint() {
 }
 
 /** Search all enabled song plugins in priority order and merge the results. */
+function normalizeSearchQuery(q) {
+  let s = String(q || '').trim();
+  const m = s.match(/^(.+?)\s+by\s+(.+)$/i);
+  if (m) s = (m[1] + ' ' + m[2]).trim();
+  return s;
+}
+function isCoverLike(t) {
+  const text = ((t && t.title) || '') + ' ' + ((t && t.artist) || '');
+  return /cover|karaoke|tribute|live|session|bbc|remix|sped up|slowed|reverb|instrumental|nightcore|lyric video/i.test(text);
+}
+function rankOriginals(list, q) {
+  const ql = String(q || '').toLowerCase();
+  const parts = ql.split(/\s+/).filter(Boolean);
+  const artistHint = ql.includes(' by ') ? ql.split(' by ')[1] : '';
+  return (list || []).slice().sort((a, b) => {
+    const score = (t) => {
+      let sc = 0;
+      const title = String((t && t.title) || '').toLowerCase();
+      const artist = String((t && t.artist) || '').toLowerCase();
+      if (isCoverLike(t)) sc -= 5;
+      if (artist.endsWith(' - topic') || /official|vevo/i.test(artist)) sc += 4;
+      if (artistHint && artist.includes(artistHint)) sc += 4;
+      for (const p of parts) { if (title.includes(p)) sc += 1; if (artist.includes(p)) sc += 1; }
+      if (title.includes(ql.split(' by ')[0] || ql)) sc += 2;
+      return sc;
+    };
+    return score(b) - score(a);
+  });
+}
 async function searchSongs(q, signal) {
+  const query = normalizeSearchQuery(q);
   const out = [];
   const seen = new Set();
   let lastErr = null;
@@ -758,25 +789,35 @@ async function searchSongs(q, signal) {
   const add = (list) => {
     for (const t of list || []) {
       if (!t || !t.key || seen.has(t.key)) continue;
-      if (out.length >= 30) return;
+      if (out.length >= 40) return;
       seen.add(t.key);
       out.push(t);
     }
   };
   for (const id of plugins.enabledIds()) {
-    if (out.length >= 30) break;
+    if (out.length >= 40) break;
     try {
-      if (id === 'audius') { providers++; add(await audiusSearch(q, 25, signal)); }
-      else if (id === 'deezer') { providers++; add(await deezerSearch(q, 10, signal)); }
-      else if (id === 'spotify' && spIsSignedIn()) { providers++; add(await spSearchTracks(q, 10)); }
+      if (id === 'audius') { providers++; add(await audiusSearch(query, 25, signal)); }
+      else if (id === 'deezer') { providers++; add(await deezerSearch(query, 10, signal)); }
+      else if (id === 'spotify' && spIsSignedIn()) { providers++; add(await spSearchTracks(query, 10)); }
+      else if (id === 'piped') { providers++; add(await pipedSearch(query, 10, signal)); }
+      else if (id === 'invidious') { providers++; add(await invidiousSearch(query, 10, signal)); }
+      else if (id === 'itunes') { providers++; add(await itunesSearch(query, 10, signal)); }
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
       lastErr = err;
     }
   }
   if (!providers) throw new Error('Turn on a song plugin in Plugin Manager.');
+  // Fallback searches with query suffixes when no original result.
+  if (out.length === 0) {
+    try { add(await audiusSearch(query + ' official audio', 10, signal)); } catch { /* ignore */ }
+  }
   if (!out.length && lastErr) throw lastErr;
-  return out;
+  const ranked = rankOriginals(out, q);
+  // Prefer non-cover originals when any exist.
+  const originals = ranked.filter((t) => !isCoverLike(t));
+  return (originals.length ? originals : ranked).slice(0, 30);
 }
 
 function renderSearchResults() {
@@ -2257,6 +2298,25 @@ function init() {
   });
 
   /* Low-end device mode */
+  function lowEndReason() {
+    const parts = [];
+    try {
+      parts.push('choice=' + (localStorage.getItem('sonora:lowend:v1') || 'auto'));
+      if (typeof navigator !== 'undefined') {
+        parts.push('hwConcurrency=' + (navigator.hardwareConcurrency || 'n/a'));
+        parts.push('deviceMemory=' + (navigator.deviceMemory || 'n/a'));
+        parts.push('saveData=' + !!(navigator.connection && navigator.connection.saveData));
+        parts.push('reducedMotion=' + !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
+      }
+      try {
+        if (window.AndroidMusic && typeof window.AndroidMusic.isLowRamDevice === 'function') {
+          parts.push('androidLowRam=' + window.AndroidMusic.isLowRamDevice());
+        }
+      } catch { /* ignore */ }
+    } catch { /* ignore */ }
+    return parts.join(', ');
+  }
+  function logLowEndReason() { try { localStorage.setItem('sonora:diag:lowendreason', lowEndReason()); } catch { /* ignore */ } }
   function isLowEndAuto() {
     try {
       if (typeof navigator !== 'undefined') {
@@ -2276,6 +2336,7 @@ function init() {
     return isLowEndAuto();
   }
   function applyLowEndMode() {
+    logLowEndReason();
     const on = lowEndShouldBeOn();
     document.body.classList.toggle('low-end-mode', on);
     document.documentElement.classList.toggle('low-end-mode', on);
@@ -2315,12 +2376,14 @@ function init() {
     const lastNotif = (window.AndroidMusic && typeof window.AndroidMusic.getLastError === 'function') ? window.AndroidMusic.getLastError() : '';
     const lowActive = document.body.classList.contains('low-end-mode');
     const ytmLiked = localStorage.getItem('sonora:diag:ytmliked') || 'n/a';
+    const lowEndReason = localStorage.getItem('sonora:diag:lowendreason') || 'n/a';
     const spStatus = localStorage.getItem('sonora:diag:spotify') || 'n/a';
     const lines = [];
-    lines.push('Version: 1.0.27');
+    lines.push('Version: 1.0.29');
     lines.push('Google/YTM linked: ' + (gIn ? 'yes' : 'no') + ' (embedded=' + (embedded ? 'yes' : 'no') + ')');
     lines.push('Spotify linked: ' + (sIn ? 'yes' : 'no'));
     lines.push('Low-end active: ' + (lowActive ? 'yes' : 'no'));
+    lines.push('Low-end reason: ' + lowEndReason);
     lines.push('Last notification error: ' + (lastNotif || 'none'));
     lines.push('Last Spotify auth: ' + spStatus);
     lines.push('Last YTM liked count: ' + ytmLiked);
@@ -2346,6 +2409,17 @@ function init() {
   });
   const diagClear = $('diag-clear');
   if (diagClear) diagClear.addEventListener('click', () => { diagWrite([]); renderDiag(); toast('Log cleared.'); });
+  const testNotifBtn = $('test-notif-btn');
+  if (testNotifBtn) testNotifBtn.addEventListener('click', () => {
+    try {
+      if (window.AndroidMusic && typeof window.AndroidMusic.postTestNotification === 'function') {
+        window.AndroidMusic.postTestNotification();
+        toast('Test media notification posted.');
+      } else {
+        toast('Test notification is only available in the APK.');
+      }
+    } catch { toast('Could not post test notification.'); }
+  });
   renderDiag();
 
   /* Accounts & Sign-In (Google, Spotify) */

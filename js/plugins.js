@@ -98,8 +98,28 @@ const DEFS = [
     capabilities: ['Artwork'],
     glyph: 'C', color: '#0ea5e9',
   },
+  {
+    id: 'piped', status: 'active', name: 'Piped', category: 'Audio', author: 'Piped', version: '1.0.0',
+    builtIn: false, defaultEnabled: false, requires: '',
+    description: 'Free original YouTube song search and audio streams through public Piped instances. No key is needed.',
+    capabilities: ['Search', 'Play', 'Streams'],
+    glyph: 'P', color: '#ff4d8d',
+  },
+  {
+    id: 'invidious', status: 'active', name: 'Invidious', category: 'Audio', author: 'Invidious', version: '1.0.0',
+    builtIn: false, defaultEnabled: false, requires: '',
+    description: 'Free original YouTube song search and audio streams through public Invidious instances. No key is needed.',
+    capabilities: ['Search', 'Play', 'Streams'],
+    glyph: 'I', color: '#f97316',
+  },
+  {
+    id: 'itunes', status: 'active', name: 'iTunes Catalog', category: 'Metadata', author: 'Apple', version: '1.0.0',
+    builtIn: false, defaultEnabled: false, requires: '',
+    description: 'Free iTunes song metadata, artist and artwork lookup. No key is needed.',
+    capabilities: ['Metadata', 'Search'],
+    glyph: 'T', color: '#0ea5e9',
+  },
 ];
-
 const byId = new Map(DEFS.map((d) => [d.id, d]));
 const listeners = new Set();
 

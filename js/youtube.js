@@ -6,8 +6,8 @@
    Google Drive app folder. The sign-in stays saved: a refresh token renews the
    access token without asking the user again.
 */
-import { cleanText } from './api.js?v=21';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=21';
+import { cleanText } from './api.js?v=22';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=22';
 
 const CLIENT_KEY = 'sonora:yt:client:v1';
 const TOKEN_KEY = 'sonora:yt:token:v1';
@@ -474,12 +474,17 @@ function parseISODuration(s) {
 function ytTrack(snippet, id) {
   const th = (snippet && snippet.thumbnails) || {};
   const art = th.medium || th.high || th.default || {};
+  let title = cleanText((snippet && snippet.title) || 'YouTube video') || 'YouTube video';
+  title = title.replace(/\s*-\s*Video$/i, '').trim() || title;
+  let artist = cleanText((snippet && (snippet.videoOwnerChannelTitle || snippet.channelTitle)) || 'YouTube');
+  if (!artist || /^video$/i.test(artist)) artist = cleanText((snippet && snippet.channelTitle) || 'YouTube');
+  if (/^video$/i.test(artist)) artist = 'YouTube';
   return {
     key: 'youtube:' + id,
     source: 'youtube',
     id,
-    title: cleanText((snippet && snippet.title) || 'YouTube video') || 'YouTube video',
-    artist: cleanText((snippet && (snippet.videoOwnerChannelTitle || snippet.channelTitle)) || 'YouTube'),
+    title,
+    artist,
     artwork: art.url || null,
     duration: 0,
     live: false,
@@ -681,6 +686,7 @@ export async function searchYouTube(query, limit = 25) {
     const body = JSON.stringify({
       context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20261213.16.00', hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } },
       query: q,
+      params: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D',
     });
     const res = youtubeMusicFetch('/youtubei/v1/search?prettyPrint=false', body);
     if (!res) throw new Error('Sign in with Google first.');
@@ -694,9 +700,14 @@ export async function searchYouTube(query, limit = 25) {
       }
       throw new Error((data.error && (data.error.message || data.error)) || 'Search failed.');
     }
-    const out = parseYtmSearch(data, limit);
-    if (!out.length) return out;
-    return out;
+    let out = parseYtmSearch(data, limit);
+    if (!out.length) {
+      try { localStorage.setItem('sonora:diag:ytmkeys', JSON.stringify(Object.keys(data || {}))); } catch { /* ignore */ }
+      try { window.diagLog && window.diagLog('YTM search returned 0 items; top-level keys: ' + Object.keys(data || {}).join(', ')); } catch { /* ignore */ }
+    }
+    // Prefer original studio tracks over covers.
+    const originals = out.filter((t) => !/cover|karaoke|tribute|live|session|remix|sped up|slowed/i.test(((t.title || '') + ' ' + (t.artist || ''))));
+    return (originals.length ? originals : out).slice(0, limit);
   }
   const data = await ytGet('search', {
     part: 'snippet',
