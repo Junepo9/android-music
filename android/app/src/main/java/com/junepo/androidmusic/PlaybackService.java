@@ -167,6 +167,8 @@ public class PlaybackService extends Service {
             boolean dirty = !key.equals(notifiedKey) || !shown;
             try {
                 Notification n = buildNotification();
+                if (n == null) n = fallbackNotification();
+                if (n == null) { restartTick(); return START_NOT_STICKY; }
                 if (playing) {
                     if (!foreground) {
                         try {
@@ -253,7 +255,8 @@ public class PlaybackService extends Service {
             try {
                 updateSession();
                 if (!(title.isEmpty() && artist.isEmpty())) {
-                    nm.notify(NOTIF_ID, buildNotification());
+                    Notification bn = buildNotification();
+                    if (bn != null) nm.notify(NOTIF_ID, bn);
                 }
             } catch (Throwable e) {
                 Log.w(TAG, "progress tick failed", e);
@@ -526,6 +529,23 @@ public class PlaybackService extends Service {
             notifiedKey = buildNotifKey();
             restartTick();
         } catch (Exception ignored) { }
+    }
+
+
+    private Notification fallbackNotification() {
+        try {
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, CHANNEL_ID)
+                    : new Notification.Builder(this);
+            b.setSmallIcon(android.R.drawable.ic_media_play)
+                    .setContentTitle(title.isEmpty() ? DEFAULT_TITLE : title)
+                    .setContentText(artist)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setOnlyAlertOnce(true);
+            return b.build();
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
     private Bitmap fetchArt(String url) {

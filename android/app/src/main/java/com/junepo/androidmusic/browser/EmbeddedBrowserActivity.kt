@@ -48,6 +48,7 @@ class EmbeddedBrowserActivity : Activity() {
 
     private var provider: String = ""
     private var finished: Boolean = false
+    private val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -157,6 +158,12 @@ class EmbeddedBrowserActivity : Activity() {
             } else false
         }
 
+        timeoutHandler.postDelayed({
+            if (!finished) {
+                try { setResult(Activity.RESULT_CANCELED) } catch (e: Exception) { }
+                finish()
+            }
+        }, 90000)
         val startUrl = intent.getStringExtra(EXTRA_START_URL)
         if (!startUrl.isNullOrBlank()) loadSmart(startUrl) else loadSmart("https://www.google.com")
     }
@@ -215,7 +222,15 @@ class EmbeddedBrowserActivity : Activity() {
                 var cid = o.optString("clientId", "")
                 if (cid.isNotBlank()) data.putExtra("client_id", cid)
                 var exp = o.optLong("expirationTimestampMs", 0L)
+                if (exp <= 0) {
+                    val expiresIn = o.optLong("expiresIn", 0L)
+                    if (expiresIn > 0) exp = System.currentTimeMillis() + expiresIn * 1000L
+                }
                 if (exp > 0) data.putExtra("expires_at", exp)
+                val spDc = o.optString("sp_dc", "")
+                if (spDc.isNotBlank()) data.putExtra("sp_dc", spDc)
+                val spKey = o.optString("sp_key", "")
+                if (spKey.isNotBlank()) data.putExtra("sp_key", spKey)
             } catch (e: Exception) { }
         }
         setResult(RESULT_OK, data)
@@ -250,7 +265,14 @@ class EmbeddedBrowserActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+        if (webView.canGoBack()) webView.goBack()
+        else {
+            if (!finished) {
+                try { setResult(Activity.RESULT_CANCELED) } catch (e: Exception) { }
+                finished = true
+            }
+            super.onBackPressed()
+        }
     }
 
     override fun onResume() {
@@ -264,6 +286,7 @@ class EmbeddedBrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        try { timeoutHandler.removeCallbacksAndMessages(null) } catch (e: Exception) { }
         try { webView.destroy() } catch (e: Exception) { }
         super.onDestroy()
     }

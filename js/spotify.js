@@ -5,8 +5,8 @@
    YouTube). The Spotify Web Playback SDK is not used (it does not work for free
    accounts or inside a WebView).
 */
-import { cleanText } from './api.js?v=15';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=15';
+import { cleanText } from './api.js?v=16';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=16';
 
 const CLIENT_KEY = 'sonora:sp:client:v1';
 const TOKEN_KEY = 'sonora:sp:token:v1';

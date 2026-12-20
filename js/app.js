@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=15';
-import * as lyrics from './lyrics.js?v=15';
-import { Player } from './player.js?v=15';
-import * as cache from './cache.js?v=15';
+} from './api.js?v=16';
+import * as lyrics from './lyrics.js?v=16';
+import { Player } from './player.js?v=16';
+import * as cache from './cache.js?v=16';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -17,20 +17,20 @@ import {
   setEmbeddedCookies as ytSetEmbeddedCookies,
   validateSession as ytValidateSession,
   fetchLikedVideos as ytFetchLikedVideos,
-} from './youtube.js?v=15';
+} from './youtube.js?v=16';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
   signInWithToken as spSignInWithToken,
-} from './spotify.js?v=15';
-import * as plugins from './plugins.js?v=15';
-import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=15';
-import * as account from './account.js?v=15';
+} from './spotify.js?v=16';
+import * as plugins from './plugins.js?v=16';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=16';
+import * as account from './account.js?v=16';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=15';
+} from './dom.js?v=16';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1334,13 +1334,23 @@ function setupOneTap() {
 
 async function onSyncNow() {
   const btn = $('g-sync-now');
-  if (btn.disabled) return;
-  btn.disabled = true;
-  const res = await account.syncNow();
-  renderAccount();
-  if (res && res.ok) toast('Account synced.');
-  else if (res && res.error) toast(res.error);
-  else if (res && res.skipped) toast('Sync needs a Google sign-in on the web. Your Google account stays linked for YouTube Music.');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  let res = null;
+  try {
+    res = await account.syncNow();
+    renderAccount();
+    if (res && res.ok) {
+      if (res.localOnly) toast('Local profile synced.');
+      else toast('Account synced.');
+    } else if (res && res.error) toast(res.error);
+    else if (res && res.skipped) toast('Sync needs a Google sign-in on the web. Your Google account stays linked for YouTube Music.');
+  } catch (err) {
+    toast((err && err.message) || 'Sync failed.');
+  } finally {
+    if (btn) btn.disabled = false;
+    renderAccount();
+  }
 }
 
 function refreshAfterSync() {

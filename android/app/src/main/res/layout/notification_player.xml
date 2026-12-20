@@ -106,7 +106,7 @@
             android:textSize="11sp"
             android:textColor="#B3FFFFFF" />
 
-        <View
+        <FrameLayout
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
@@ -135,7 +135,7 @@
             android:src="@drawable/ic_notif_next"
             android:contentDescription="Next" />
 
-        <View
+        <FrameLayout
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
