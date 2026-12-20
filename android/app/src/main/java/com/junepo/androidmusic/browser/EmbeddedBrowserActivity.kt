@@ -1,5 +1,7 @@
 package com.junepo.androidmusic.browser
 
+import com.junepo.androidmusic.R
+
 import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
