@@ -70,6 +70,17 @@ function errorText(res) {
 function deliver(pending, href) {
   const res = parseAuthResult(href);
   const list = Object.values(pending);
+  // State validation: reject on mismatch instead of silently resolving.
+  if (res.state && !pending[res.state] && list.length) {
+    for (const k of Object.keys(pending)) {
+      const e = pending[k];
+      delete pending[k];
+      clearTimeout(e.timer);
+      if (e.cleanup) e.cleanup();
+      try { e.reject(new Error('Sign-in check failed (state mismatch). Try again.')); } catch { /* ignore */ }
+    }
+    return;
+  }
   const entry = (res.state && pending[res.state]) || (list.length === 1 ? list[0] : null);
   if (!entry) return;
   if (res.state && pending[res.state]) delete pending[res.state];

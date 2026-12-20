@@ -5,16 +5,21 @@
    YouTube). The Spotify Web Playback SDK is not used (it does not work for free
    accounts or inside a WebView).
 */
-import { cleanText } from './api.js?v=17';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=17';
+import { cleanText } from './api.js?v=18';
+import { callbackUrl, makePkce, randomToken, runAuth, canOpenExternal } from './oauth.js?v=18';
 
+// Default Spotify Client ID. Register an app at https://developer.spotify.com/dashboard
+// and paste its Client ID here. No Client ID paste UI is shipped.
+const DEFAULT_CLIENT_ID = '';
 const CLIENT_KEY = 'sonora:sp:client:v1';
 const TOKEN_KEY = 'sonora:sp:token:v1';
 const SCOPES = [
   'user-read-private',
   'user-read-email',
   'playlist-read-private',
+  'playlist-read-collaborative',
   'user-library-read',
+  'user-read-recently-played',
 ].join(' ');
 const AUTH_URL = 'https://accounts.spotify.com/authorize';
 const TOKEN_URL = 'https://accounts.spotify.com/api/token';
@@ -22,7 +27,11 @@ const API_BASE = 'https://api.spotify.com/v1/';
 let refreshing = null;
 
 export function getClientId() {
-  try { return localStorage.getItem(CLIENT_KEY) || ''; } catch { return ''; }
+  try {
+    const stored = localStorage.getItem(CLIENT_KEY);
+    if (stored) return stored;
+  } catch { /* ignore */ }
+  return DEFAULT_CLIENT_ID || '';
 }
 
 export function setClientId(id) {
@@ -182,7 +191,10 @@ export async function connect() {
   const redirect = redirectUri();
   let pkce;
   try { pkce = await makePkce(); } catch { throw new Error('Sign-in could not be checked. Try again.'); }
-  const state = 'sonora-spotify-' + randomToken(12);
+  // In the APK the callback page redirects to the androidmusic:// deep link only
+  // when the state carries "-apk-". Keep it for system-browser (APK) flows.
+  const apk = (typeof canOpenExternal === 'function') ? canOpenExternal() : false;
+  const state = 'sonora-spotify-' + (apk ? 'apk-' : '') + randomToken(12);
   const params = new URLSearchParams({
     client_id: clientId,
     response_type: 'code',
@@ -199,7 +211,7 @@ export async function connect() {
     redirect,
     timeoutMs: 180000,
     popupName: 'sonora-spotify-auth',
-    embedded: true,
+    embedded: false,
     provider: 'spotify',
   });
   const data = await exchangeCode(res.code, pkce.verifier, redirect);

@@ -6,8 +6,8 @@
    Google Drive app folder. The sign-in stays saved: a refresh token renews the
    access token without asking the user again.
 */
-import { cleanText } from './api.js?v=17';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=17';
+import { cleanText } from './api.js?v=18';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=18';
 
 const CLIENT_KEY = 'sonora:yt:client:v1';
 const TOKEN_KEY = 'sonora:yt:token:v1';
@@ -127,7 +127,7 @@ export async function validateSession(cookies) {
   // Use the native bridge to avoid CORS.
   let res = null;
   try {
-    const body = JSON.stringify({ context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20240101.01.00', hl: 'en', gl: 'US', user: { lockedSafetyMode: false } } } });
+    const body = JSON.stringify({ context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20261213.16.00', hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } } });
     res = youtubeMusicFetch('/youtubei/v1/account/account_menu?prettyPrint=false', body);
   } catch { res = null; }
   if (res) {
@@ -146,7 +146,7 @@ export async function validateSession(cookies) {
 export async function fetchLikedVideos(limit = 50) {
   const cookies = getEmbeddedCookies();
   const body = JSON.stringify({
-    context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20240101.01.00', hl: 'en', gl: 'US', user: { lockedSafetyMode: false } } },
+    context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20261213.16.00', hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } },
     browseId: 'FEmusic_liked_videos',
   });
   const res = youtubeMusicFetch('/youtubei/v1/browse?prettyPrint=false', body);
@@ -549,8 +549,10 @@ function parseYtmSearch(data, limit) {
     const tab = tabs && tabs[0] && tabs[0].tabRenderer && tabs[0].tabRenderer.content;
     const sections = (tab && tab.sectionListRenderer && tab.sectionListRenderer.contents) || [];
     for (const sec of sections) {
-      const shelf = sec && (sec.musicShelfRenderer || (sec.itemSectionRenderer && sec.itemSectionRenderer.contents && sec.itemSectionRenderer.contents[0] && sec.itemSectionRenderer.contents[0].musicShelfRenderer));
-      const items = (shelf && shelf.contents) || [];
+      let items = [];
+      if (sec && sec.musicShelfRenderer) items = sec.musicShelfRenderer.contents || [];
+      else if (sec && sec.itemSectionRenderer) items = sec.itemSectionRenderer.contents || [];
+      else if (sec && sec.musicCardShelfRenderer) items = sec.musicCardShelfRenderer.contents || [];
       for (const it of items) {
         const r = it && it.musicResponsiveListItemRenderer;
         if (!r) continue;
@@ -572,7 +574,9 @@ function parseYtmSearch(data, limit) {
         const nav = r.navigationEndpoint || playNav;
         if (nav && nav.watchEndpoint && nav.watchEndpoint.videoId) videoId = nav.watchEndpoint.videoId;
         if (!videoId && r.playlistItemData && r.playlistItemData.videoId) videoId = r.playlistItemData.videoId;
-        const key = 'youtube:' + (videoId || title);
+        // Only songs have a watchable videoId; skip artists/albums/playlists cards.
+        if (!videoId) continue;
+        const key = 'youtube:' + videoId;
         if (seen.has(key)) continue;
         seen.add(key);
         out.push({ key, source: 'youtube', id: videoId, title: cleanYTText(title) || 'Untitled', artist: cleanYTText(artist) || 'YouTube Music', album: cleanYTText(album), artwork: art, duration: 0, live: false });
@@ -590,7 +594,7 @@ export async function searchYouTube(query, limit = 25) {
   // Embedded (APK) path: route through native bridge, no web OAuth token needed.
   if (isEmbeddedSignedIn()) {
     const body = JSON.stringify({
-      context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20240101.01.00', hl: 'en', gl: 'US', user: { lockedSafetyMode: false } } },
+      context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20261213.16.00', hl: 'en', gl: 'US' }, user: { lockedSafetyMode: false } },
       query: q,
     });
     const res = youtubeMusicFetch('/youtubei/v1/search?prettyPrint=false', body);

@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=17';
-import * as lyrics from './lyrics.js?v=17';
-import { Player } from './player.js?v=17';
-import * as cache from './cache.js?v=17';
+} from './api.js?v=18';
+import * as lyrics from './lyrics.js?v=18';
+import { Player } from './player.js?v=18';
+import * as cache from './cache.js?v=18';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -17,20 +17,20 @@ import {
   setEmbeddedCookies as ytSetEmbeddedCookies,
   validateSession as ytValidateSession,
   fetchLikedVideos as ytFetchLikedVideos,
-} from './youtube.js?v=17';
+} from './youtube.js?v=18';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
   signInWithToken as spSignInWithToken,
-} from './spotify.js?v=17';
-import * as plugins from './plugins.js?v=17';
-import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=17';
-import * as account from './account.js?v=17';
+} from './spotify.js?v=18';
+import * as plugins from './plugins.js?v=18';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=18';
+import * as account from './account.js?v=18';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=17';
+} from './dom.js?v=18';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1534,13 +1534,26 @@ async function onSpotifySignIn() {
   btn.disabled = true;
   $('s-continue-label').textContent = 'Waiting for Spotify…';
   try {
+    // Prefer proper OAuth 2.0 + PKCE via the system browser (works in APK too).
+    if (canOpenExternal() || spGetClientId()) {
+      if (!spGetClientId()) {
+        toast('Spotify sign-in needs a Client ID. Add it in the source (DEFAULT_CLIENT_ID).');
+        return;
+      }
+      await spConnect();
+      resetSpotifyState();
+      renderAccount();
+      loadSpotifyPlaylists();
+      toast('Signed in with Spotify.');
+      return;
+    }
+    // Legacy fallback: embedded browser token extraction (often blocked by Spotify).
     if (canOpenEmbedded()) {
       const payload = await openEmbeddedLogin('spotify', 'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F');
       if (payload && payload.error) throw new Error(String(payload.error));
       const accessToken = (payload && (payload.accessToken || payload.token)) || '';
       if (!accessToken) throw new Error('Spotify did not return a token. Try again.');
       await spSignInWithToken(payload);
-      // Validate profile actually loaded (spSignInWithToken already fetches /v1/me).
       resetSpotifyState();
       renderAccount();
       loadSpotifyPlaylists();

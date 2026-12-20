@@ -670,7 +670,7 @@ public class MainActivity extends Activity {
                 con.setRequestProperty("Origin", "https://music.youtube.com");
                 con.setRequestProperty("Referer", "https://music.youtube.com/");
                 con.setRequestProperty("X-YouTube-Client-Name", "67");
-                con.setRequestProperty("X-YouTube-Client-Version", "1.20240101.01.00");
+                con.setRequestProperty("X-YouTube-Client-Version", "1.20261213.16.00");
                 byte[] b = (bodyJson == null ? "{}" : bodyJson).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 java.io.OutputStream os = con.getOutputStream();
                 os.write(b);
