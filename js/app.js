@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=13';
-import * as lyrics from './lyrics.js?v=13';
-import { Player } from './player.js?v=13';
-import * as cache from './cache.js?v=13';
+} from './api.js?v=14';
+import * as lyrics from './lyrics.js?v=14';
+import { Player } from './player.js?v=14';
+import * as cache from './cache.js?v=14';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -14,19 +14,21 @@ import {
   oneTapAvailable as ytOneTapAvailable, startOneTap as ytStartOneTap, decodeCredential as ytDecodeCredential,
   renderGoogleButton as ytRenderGoogleButton, disableAutoSelect as ytDisableAutoSelect, resetGIS as ytResetGIS,
   searchYouTube, savedPlaylists as ytSavedPlaylists, playlistTracks as ytPlaylistTracks,
-} from './youtube.js?v=13';
+  setEmbeddedCookies as ytSetEmbeddedCookies,
+} from './youtube.js?v=14';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
-} from './spotify.js?v=13';
-import * as plugins from './plugins.js?v=13';
-import { canOpenExternal } from './oauth.js?v=13';
-import * as account from './account.js?v=13';
+  signInWithToken as spSignInWithToken,
+} from './spotify.js?v=14';
+import * as plugins from './plugins.js?v=14';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=14';
+import * as account from './account.js?v=14';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=13';
+} from './dom.js?v=14';
 
 const $ = (id) => document.getElementById(id);
 
@@ -997,16 +999,10 @@ function renderAccount() {
   status.classList.toggle('is-on', gIn || sIn);
 
   /* Google card */
-  $('g-status').textContent = gIn ? 'Linked' : 'Not linked';
+  $('g-status').textContent = gIn ? 'LINKED' : 'NOT LINKED';
   $('g-status').classList.toggle('is-on', gIn);
   $('g-signed-out').hidden = gIn;
   $('g-signed-in').hidden = !gIn;
-  $('g-origin').textContent = location.origin;
-  $('g-redirect').textContent = ytRedirectUri();
-  const gi = $('g-client-input');
-  if (gi && document.activeElement !== gi) gi.value = gClient;
-  const gSetup = $('g-setup');
-  if (gSetup && !gIn) gSetup.open = !gClient;
   if (gIn) {
     const name = gAcct.name || gAcct.email || 'Google account';
     $('g-avatar').textContent = String(name || 'G').trim().charAt(0).toUpperCase() || 'G';
@@ -1019,15 +1015,10 @@ function renderAccount() {
   }
 
   /* Spotify card */
-  $('s-status').textContent = sIn ? 'Linked' : 'Not linked';
+  $('s-status').textContent = sIn ? 'LINKED' : 'NOT LINKED';
   $('s-status').classList.toggle('is-on', sIn);
   $('s-signed-out').hidden = sIn;
   $('s-signed-in').hidden = !sIn;
-  $('s-redirect').textContent = spRedirectUri();
-  const si = $('s-client-input');
-  if (si && document.activeElement !== si) si.value = sClient;
-  const sSetup = $('s-setup');
-  if (sSetup && !sIn) sSetup.open = !sClient;
   if (sIn) {
     const name = sAcct.name || sAcct.email || 'Spotify account';
     $('s-avatar').textContent = String(name || 'S').trim().charAt(0).toUpperCase() || 'S';
@@ -1151,17 +1142,58 @@ function resetYTState() {
   ytState.tracks = [];
 }
 
+function openEmbeddedLogin(provider, url) {
+  return new Promise((resolve, reject) => {
+    if (!canOpenEmbedded()) { reject(new Error('Embedded browser is not available.')); return; }
+    window.__embeddedLoginPending = { resolve, reject };
+    let opened = false;
+    try { opened = window.AndroidMusic.openAuthBrowser(url, provider || ''); } catch { opened = false; }
+    if (opened === false) {
+      window.__embeddedLoginPending = null;
+      reject(new Error('Could not open the browser. Try again.'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (window.__embeddedLoginPending) {
+        window.__embeddedLoginPending = null;
+        reject(new Error('Sign-in took too long. Try again.'));
+      }
+    }, 180000);
+    const origResolve = resolve;
+    // wrap resolve to clear timer
+    window.__embeddedLoginPending.resolve = (v) => { clearTimeout(timer); origResolve(v); };
+    window.__embeddedLoginPending.reject = (e) => { clearTimeout(timer); reject(e); };
+  });
+}
+
+// Register the embedded-login result dispatcher once.
+if (typeof window !== 'undefined' && !window.handleEmbeddedLogin) {
+  window.handleEmbeddedLogin = (payload) => {
+    const pending = window.__embeddedLoginPending;
+    if (pending) {
+      window.__embeddedLoginPending = null;
+      try { pending.resolve(payload || {}); } catch { /* ignore */ }
+    }
+  };
+}
+
 async function onAccountSignIn(loginHint = '') {
-  if (!ytGetClientId()) {
-    toast('Paste your Google Client ID first.');
-    const input = $('g-client-input');
-    if (input) input.focus();
-    return;
-  }
   const btn = $('g-continue');
   btn.disabled = true;
   $('g-continue-label').textContent = 'Waiting for Google…';
   try {
+    if (canOpenEmbedded()) {
+      const payload = await openEmbeddedLogin('google', 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F');
+      ytSetEmbeddedCookies((payload && payload.cookies) || '');
+      resetYTState();
+      renderAccount();
+      toast('Signed in. Your music is linked.');
+      return;
+    }
+    if (!ytGetClientId()) {
+      toast('Google sign-in needs the web version. Open this site in a browser to sign in.');
+      return;
+    }
     await ytConnect(loginHint);
     resetYTState();
     account.resetSyncError();
@@ -1215,6 +1247,13 @@ function setupOneTap() {
     if (note) note.textContent = '';
     if (btnBox) btnBox.hidden = true;
     if (fallback) fallback.hidden = true;
+    return;
+  }
+  // The APK opens the embedded sign-in browser.
+  if (canOpenEmbedded()) {
+    if (btnBox) btnBox.hidden = true;
+    if (fallback) fallback.hidden = false;
+    if (note) note.textContent = 'Sign-in opens in a secure in-app browser and returns automatically.';
     return;
   }
   // The APK opens the system browser (Google blocks embedded WebViews).
@@ -1468,16 +1507,30 @@ async function playSpotifyTrack(track) {
 }
 
 async function onSpotifySignIn() {
-  if (!spGetClientId()) {
-    toast('Paste your Spotify Client ID first.');
-    const input = $('s-client-input');
-    if (input) input.focus();
-    return;
-  }
   const btn = $('s-continue');
   btn.disabled = true;
   $('s-continue-label').textContent = 'Waiting for Spotify…';
   try {
+    if (canOpenEmbedded()) {
+      const payload = await openEmbeddedLogin('spotify', 'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F');
+      if (payload && payload.token) {
+        await spSignInWithToken(payload.token);
+      } else if (payload && payload.cookies) {
+        // Fall back: try to read the token from cookies is not possible; require token.
+        throw new Error('Spotify did not return a token. Try again.');
+      } else {
+        throw new Error('Spotify did not return a token. Try again.');
+      }
+      resetSpotifyState();
+      renderAccount();
+      loadSpotifyPlaylists();
+      toast('Signed in with Spotify.');
+      return;
+    }
+    if (!spGetClientId()) {
+      toast('Spotify sign-in needs the web version. Open this site in a browser to sign in.');
+      return;
+    }
     await spConnect();
     resetSpotifyState();
     renderAccount();
@@ -2116,36 +2169,11 @@ function init() {
 
   /* Accounts & Sign-In (Google, Spotify) */
   $('home-signin').addEventListener('click', goYouTubeSetup);
-  $('g-save-client').addEventListener('click', () => {
-    const id = $('g-client-input').value.trim();
-    if (!id) { toast('Paste your Google Client ID.'); return; }
-    if (!/\.apps\.googleusercontent\.com$/i.test(id)) {
-      toast('Paste the full Client ID. It ends with .apps.googleusercontent.com.');
-      return;
-    }
-    ytSetClientId(id);
-    toast('Client ID saved. Now tap Continue with Google.');
-    renderAccount();
-    setupOneTap();
-  });
   $('g-continue').addEventListener('click', () => onAccountSignIn());
   $('g-signout').addEventListener('click', onAccountSignOut);
   $('g-sync-now').addEventListener('click', onSyncNow);
-  $('g-client-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); $('g-save-client').click(); }
-  });
-  $('s-save-client').addEventListener('click', () => {
-    const id = $('s-client-input').value.trim();
-    if (!id) { toast('Paste your Spotify Client ID.'); return; }
-    spSetClientId(id);
-    toast('Client ID saved. Now tap Continue with Spotify.');
-    renderAccount();
-  });
   $('s-continue').addEventListener('click', onSpotifySignIn);
   $('s-signout').addEventListener('click', onSpotifySignOut);
-  $('s-client-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); $('s-save-client').click(); }
-  });
 
   /* Plugin Manager */
   $('open-plugins-btn').addEventListener('click', openPlugins);

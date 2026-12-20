@@ -2,7 +2,7 @@
    Offline downloading only works inside the Android APK. The APK saves the
    audio files to the phone's storage through the AndroidMusic bridge.
    On the website this module is disabled: no songs are saved. */
-import { streamUrl } from './api.js?v=13';
+import { streamUrl } from './api.js?v=14';
 
 const AUTO_KEY = 'sonora:autosave:v1';
 const OFFLINE_PREFIX = '__offline__/';

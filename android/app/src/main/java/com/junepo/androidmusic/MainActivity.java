@@ -59,11 +59,49 @@ public class MainActivity extends Activity {
     private volatile boolean pageReady = false;
     private String pendingOAuth = null;
     private static final int REQ_AUTH_BROWSER = 4217;
+    private static boolean crashHandlerInstalled = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         current = new WeakReference<>(this);
+        if (!crashHandlerInstalled) {
+            crashHandlerInstalled = true;
+            final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+            final MainActivity self = this;
+            Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+                @Override public void uncaughtException(Thread t, Throwable e) {
+                    try {
+                        java.io.StringWriter sw = new java.io.StringWriter();
+                        e.printStackTrace(new java.io.PrintWriter(sw));
+                        java.io.File f = new java.io.File(self.getCacheDir(), "last_crash.txt");
+                        java.io.FileWriter fw = new java.io.FileWriter(f);
+                        fw.write(sw.toString());
+                        fw.close();
+                    } catch (Throwable ignored) { }
+                    if (prev != null) prev.uncaughtException(t, e);
+                    else System.exit(1);
+                }
+            });
+        }
+        // Show the last crash (if any) so the user can report it.
+        try {
+            java.io.File f = new java.io.File(getCacheDir(), "last_crash.txt");
+            if (f.exists()) {
+                StringBuilder sb = new StringBuilder();
+                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f));
+                String line;
+                while ((line = br.readLine()) != null) { sb.append(line).append('\n'); if (sb.length() > 4000) break; }
+                br.close();
+                f.delete();
+                final String trace = sb.toString();
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("Android's music crashed")
+                        .setMessage(trace)
+                        .setPositiveButton("OK", null)
+                        .show();
+            }
+        } catch (Throwable ignored) { }
         askNotificationPermission();
         prefs = getSharedPreferences("offline", MODE_PRIVATE);
         musicDir = new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "AndroidMusic");
@@ -148,10 +186,26 @@ public class MainActivity extends Activity {
         if (requestCode != REQ_AUTH_BROWSER) return;
         if (resultCode != RESULT_OK || data == null) return;
         final String url = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_RESULT_URL);
-        if (url == null) return;
+        final String provider = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_PROVIDER);
+        final String cookies = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_COOKIES);
+        final String token = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_TOKEN);
         main.post(new Runnable() {
             @Override public void run() {
-                if (wv != null) {
+                if (wv == null) return;
+                // New direct (cookie/token) login result from the embedded browser.
+                if (provider != null && (cookies != null || token != null)) {
+                    try {
+                        JSONObject o = new JSONObject();
+                        o.put("provider", provider);
+                        if (url != null) o.put("url", url);
+                        if (cookies != null) o.put("cookies", cookies);
+                        if (token != null) o.put("token", token);
+                        String js = "window.handleEmbeddedLogin && window.handleEmbeddedLogin(" + o.toString() + ")";
+                        wv.evaluateJavascript(js, null);
+                    } catch (Throwable ignored) { }
+                }
+                // Legacy OAuth callback URL (if any).
+                if (url != null) {
                     String js = "window.handleNativeOAuthCallback && window.handleNativeOAuthCallback(" + JSONObject.quote(url) + ")";
                     wv.evaluateJavascript(js, null);
                 }
@@ -197,20 +251,24 @@ public class MainActivity extends Activity {
 
     /** Called by PlaybackService when a media button or the notification is used. */
     static void dispatchMediaAction(final String action, final long positionMs) {
-        final MainActivity a = current != null ? current.get() : null;
-        if (a == null) return;
-        a.main.post(new Runnable() {
-            @Override public void run() {
-                if (a.wv == null) return;
-                StringBuilder js = new StringBuilder("window.__androidMedia && window.__androidMedia({action:")
-                        .append(JSONObject.quote(action));
-                if ("seek".equals(action)) {
-                    js.append(",position:").append(positionMs / 1000.0);
+        try {
+            final MainActivity a = current != null ? current.get() : null;
+            if (a == null) return;
+            a.main.post(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (a.wv == null) return;
+                        StringBuilder js = new StringBuilder("window.__androidMedia && window.__androidMedia({action:")
+                                .append(JSONObject.quote(action));
+                        if ("seek".equals(action)) {
+                            js.append(",position:").append(positionMs / 1000.0);
+                        }
+                        js.append("})");
+                        a.wv.evaluateJavascript(js.toString(), null);
+                    } catch (Throwable ignored) { }
                 }
-                js.append("})");
-                a.wv.evaluateJavascript(js.toString(), null);
-            }
-        });
+            });
+        } catch (Throwable ignored) { }
     }
 
     @Override
@@ -478,6 +536,7 @@ public class MainActivity extends Activity {
             try {
                 final Intent i = new Intent(MainActivity.this, EmbeddedBrowserActivity.class);
                 i.putExtra(EmbeddedBrowserActivity.EXTRA_START_URL, url);
+                i.putExtra(EmbeddedBrowserActivity.EXTRA_PROVIDER, provider == null ? "" : provider);
                 main.post(new Runnable() {
                     @Override public void run() {
                         try { startActivityForResult(i, REQ_AUTH_BROWSER); } catch (Exception e) { Log.w(TAG, "openAuthBrowser failed", e); }

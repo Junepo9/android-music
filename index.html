@@ -170,32 +170,16 @@
         <div class="acct-card">
           <div class="acct-card-head">
             <span class="acct-brand g"><svg><use href="#i-account"/></svg></span>
-            <div class="acct-brand-text"><strong>Google</strong><span>YouTube Music · account sync</span></div>
-            <span id="g-status" class="pill">Not linked</span>
+            <div class="acct-brand-text"><strong>YouTube Music / Google</strong><span>Account sync</span></div>
+            <span id="g-status" class="pill">NOT LINKED</span>
           </div>
           <div id="g-signed-out">
-            <details class="acct-setup" id="g-setup">
-              <summary>Set up Google (one time)</summary>
-              <ol class="steps">
-                <li>Open <b>console.cloud.google.com</b> and make a project.</li>
-                <li>Open <b>APIs &amp; Services → Library</b>. Enable <b>YouTube Data API v3</b> and <b>Google Drive API</b>.</li>
-                <li>In <b>Google Auth Platform → Audience</b> (OAuth consent screen), choose <b>External</b> and add your Google email as a test user.</li>
-                <li>Open <b>Clients → Create client → Web application</b>.</li>
-                <li>Add this JavaScript origin: <code id="g-origin"></code></li>
-                <li>Add this redirect URI: <code id="g-redirect"></code></li>
-                <li>Copy the Client ID, paste it here, and tap Save.</li>
-              </ol>
-            </details>
-            <div class="yt-form">
-              <input id="g-client-input" type="text" placeholder="Paste Google Client ID" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Google Client ID">
-              <button class="btn ghost" id="g-save-client" type="button">Save</button>
-            </div>
             <div class="yt-actions acct-actions">
               <div id="google-signin-btn" class="google-signin-btn" aria-label="Sign in with Google"></div>
               <button class="btn primary" id="g-continue" type="button"><svg><use href="#i-account"/></svg><span id="g-continue-label">Continue with Google</span></button>
             </div>
             <p class="hint" id="g-note" aria-live="polite"></p>
-            <p class="hint">You stay signed in on this device, even after you close the app. Android's music renews your sign-in by itself. Tap Sign out to leave.</p>
+            <p class="hint">Sign-in opens in a secure in-app browser and returns automatically.</p>
           </div>
           <div id="g-signed-in" hidden>
             <div class="acct-row">
@@ -214,27 +198,14 @@
           <div class="acct-card-head">
             <span class="acct-brand sp"><svg><use href="#i-note"/></svg></span>
             <div class="acct-brand-text"><strong>Spotify</strong><span>Playlists · liked songs · catalog</span></div>
-            <span id="s-status" class="pill">Not linked</span>
+            <span id="s-status" class="pill">NOT LINKED</span>
           </div>
           <div id="s-signed-out">
-            <details class="acct-setup" id="s-setup">
-              <summary>Set up Spotify (one time)</summary>
-              <ol class="steps">
-                <li>Open <b>developer.spotify.com/dashboard</b> and log in.</li>
-                <li>Tap <b>Create app</b> and give it any name.</li>
-                <li>Add this <b>Redirect URI</b>: <code id="s-redirect"></code></li>
-                <li>Select <b>Web API</b>, save, then open the app Settings.</li>
-                <li>Copy the <b>Client ID</b>, paste it here, and tap Save.</li>
-              </ol>
-            </details>
-            <div class="yt-form">
-              <input id="s-client-input" type="text" placeholder="Paste Spotify Client ID" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Spotify Client ID">
-              <button class="btn ghost" id="s-save-client" type="button">Save</button>
-            </div>
             <div class="yt-actions acct-actions">
               <button class="btn primary" id="s-continue" type="button"><svg><use href="#i-note"/></svg><span id="s-continue-label">Continue with Spotify</span></button>
             </div>
             <p class="hint" id="s-note">Spotify adds playlists, liked songs and search. Audio comes from enabled Audio plugins (Audius, YouTube). Free accounts work.</p>
+            <p class="hint">Sign-in opens in a secure in-app browser and returns automatically.</p>
           </div>
           <div id="s-signed-in" hidden>
             <div class="acct-row">
@@ -428,6 +399,6 @@
 <input type="file" id="file-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" multiple hidden>
 <input type="file" id="folder-input" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" webkitdirectory multiple hidden>
 
-<script type="module" src="js/app.js?v=13"></script>
+<script type="module" src="js/app.js?v=14"></script>
 </body>
 </html>

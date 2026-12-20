@@ -107,7 +107,7 @@ public class PlaybackService extends Service {
         super.onCreate();
         running = true;
         nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        ensureChannel();
+        try { ensureChannel(); } catch (Throwable ignored) { }
 
         session = new MediaSession(this, "AndroidMusic");
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
@@ -116,14 +116,14 @@ public class PlaybackService extends Service {
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build());
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { MainActivity.dispatchMediaAction("play", -1); }
-            @Override public void onPause() { MainActivity.dispatchMediaAction("pause", -1); }
-            @Override public void onStop() { MainActivity.dispatchMediaAction("pause", -1); }
-            @Override public void onSkipToNext() { MainActivity.dispatchMediaAction("next", -1); }
-            @Override public void onSkipToPrevious() { MainActivity.dispatchMediaAction("prev", -1); }
-            @Override public void onSeekTo(long pos) { MainActivity.dispatchMediaAction("seek", pos); }
+            @Override public void onPlay() { try { MainActivity.dispatchMediaAction("play", -1); } catch (Throwable ignored) { } }
+            @Override public void onPause() { try { MainActivity.dispatchMediaAction("pause", -1); } catch (Throwable ignored) { } }
+            @Override public void onStop() { try { MainActivity.dispatchMediaAction("pause", -1); } catch (Throwable ignored) { } }
+            @Override public void onSkipToNext() { try { MainActivity.dispatchMediaAction("next", -1); } catch (Throwable ignored) { } }
+            @Override public void onSkipToPrevious() { try { MainActivity.dispatchMediaAction("prev", -1); } catch (Throwable ignored) { } }
+            @Override public void onSeekTo(long pos) { try { MainActivity.dispatchMediaAction("seek", pos); } catch (Throwable ignored) { } }
         });
-        session.setActive(true);
+        try { session.setActive(true); } catch (Throwable ignored) { }
 
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         if (pm != null) {
@@ -249,16 +249,16 @@ public class PlaybackService extends Service {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             main.removeCallbacks(this);
-            if (!playing || !shown) return;
+            if (!running || !playing || !shown || nm == null || session == null) return;
             try {
                 updateSession();
                 if (!(title.isEmpty() && artist.isEmpty())) {
                     nm.notify(NOTIF_ID, buildNotification());
                 }
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 Log.w(TAG, "progress tick failed", e);
             }
-            main.postDelayed(this, 1000);
+            if (running && playing && shown) main.postDelayed(this, 1000);
         }
     };
 
@@ -346,7 +346,7 @@ public class PlaybackService extends Service {
             if (!album.isEmpty()) {
                 mb.putString(MediaMetadata.METADATA_KEY_ALBUM, album);
             }
-            if (art != null) {
+            if (art != null && !art.isRecycled()) {
                 mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
                 mb.putBitmap(MediaMetadata.METADATA_KEY_ART, art);
             }
@@ -366,12 +366,13 @@ public class PlaybackService extends Service {
                     .setState(state, pos, playing ? 1f : 0f)
                     .setBufferedPosition(pos);
             session.setPlaybackState(pb.build());
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "session update failed", e);
         }
     }
 
     private Notification buildNotification() {
+        try {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
@@ -390,7 +391,7 @@ public class PlaybackService extends Service {
                 .setOngoing(playing)
                 .setColor(ACCENT)
                 .setContentIntent(openAppIntent());
-        if (art != null) b.setLargeIcon(art);
+        if (art != null && !art.isRecycled()) b.setLargeIcon(art);
         b.addAction(android.R.drawable.ic_media_previous, "Previous", actionIntent(ACTION_PREV, 0));
         b.addAction(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
                 playing ? "Pause" : "Play", actionIntent(ACTION_TOGGLE, 1));
@@ -459,6 +460,21 @@ public class PlaybackService extends Service {
             b.setCustomBigContentView(big);
         }
         return b.build();
+        } catch (Throwable e) {
+            Log.w(TAG, "buildNotification failed", e);
+            try {
+                Notification.Builder fb = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(this, CHANNEL_ID)
+                        : new Notification.Builder(this);
+                fb.setSmallIcon(android.R.drawable.ic_media_play)
+                        .setContentTitle(title.isEmpty() ? DEFAULT_TITLE : title)
+                        .setContentText(artist)
+                        .setVisibility(Notification.VISIBILITY_PUBLIC);
+                return fb.build();
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
     }
 
     private PendingIntent openAppIntent() {
@@ -532,7 +548,7 @@ public class PlaybackService extends Service {
 
             int sample = 1;
             int max = Math.max(bounds.outWidth, bounds.outHeight);
-            while (max / sample > 768) sample *= 2;
+            while (max / sample > 256) sample *= 2;
 
             con = (HttpURLConnection) new URL(url).openConnection();
             con.setInstanceFollowRedirects(true);
@@ -544,7 +560,22 @@ public class PlaybackService extends Service {
             in = con.getInputStream();
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = sample;
-            return BitmapFactory.decodeStream(in, null, opts);
+            Bitmap decoded = BitmapFactory.decodeStream(in, null, opts);
+            if (decoded == null) return null;
+            // Hard cap: never hand a bitmap larger than 256x256 to MediaMetadata /
+            // the notification (avoids TransactionTooLargeException on some phones).
+            int w = decoded.getWidth();
+            int h = decoded.getHeight();
+            int maxDim = Math.max(w, h);
+            if (maxDim > 256) {
+                float scale = 256f / (float) maxDim;
+                int nw = Math.max(1, Math.round(w * scale));
+                int nh = Math.max(1, Math.round(h * scale));
+                Bitmap scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true);
+                if (scaled != decoded) decoded.recycle();
+                decoded = scaled;
+            }
+            return decoded;
         } catch (Exception e) {
             return null;
         } finally {

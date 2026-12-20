@@ -22,15 +22,19 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 import java.net.URLEncoder
 
 class EmbeddedBrowserActivity : Activity() {
 
     companion object {
         const val EXTRA_START_URL = "start_url"
-        const val EXTRA_RETURN_CALLBACK = "return_callback"
+        const val EXTRA_PROVIDER = "provider"
         const val EXTRA_RESULT_URL = "result_url"
+        const val EXTRA_COOKIES = "cookies"
+        const val EXTRA_TOKEN = "token"
         const val CALLBACK_PAGE = "https://junepo9.github.io/android-music/oauth/callback.html"
         const val SEARCH_ENGINE_URL = "https://www.google.com/search?q="
     }
@@ -40,6 +44,9 @@ class EmbeddedBrowserActivity : Activity() {
     private lateinit var progress: ProgressBar
     private lateinit var btnBack: ImageButton
     private lateinit var btnForward: ImageButton
+
+    private var provider: String = ""
+    private var finished: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +59,10 @@ class EmbeddedBrowserActivity : Activity() {
         btnForward = findViewById(R.id.btn_forward)
         val btnRefresh: ImageButton = findViewById(R.id.btn_refresh)
         val btnGo: Button = findViewById(R.id.btn_go)
+        val signInLabel: TextView = findViewById(R.id.sign_in_label)
+        signInLabel.text = "Sign in"
+
+        provider = intent.getStringExtra(EXTRA_PROVIDER) ?: ""
 
         val settings: WebSettings = webView.settings
         settings.javaScriptEnabled = true
@@ -62,10 +73,23 @@ class EmbeddedBrowserActivity : Activity() {
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
         settings.setSupportZoom(true)
+        // Clean Chrome-like UA so Google is less likely to block embedded login.
+        val ua = settings.userAgentString
+        settings.userAgentString = ua.replace("; wv", "").replace("Version/4.0", "")
 
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(webView, true)
+
+        // Bridge used to receive the Spotify access token extracted from the page.
+        webView.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface
+            fun onSpotifyToken(json: String?) {
+                runOnUiThread {
+                    finishWithLogin(provider, json)
+                }
+            }
+        }, "AndroidEmbedded")
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
@@ -83,7 +107,8 @@ class EmbeddedBrowserActivity : Activity() {
                 super.onPageFinished(view, url)
                 if (url != null) {
                     if (!urlBar.hasFocus()) urlBar.setText(url)
-                    if (isOAuthCallback(url)) finishWithResult(url)
+                    if (isOAuthCallback(url)) { finishWithResult(url); return }
+                    tryHandleLoginSuccess(url)
                 }
                 btnBack.isEnabled = webView.canGoBack()
                 btnForward.isEnabled = webView.canGoForward()
@@ -139,7 +164,59 @@ class EmbeddedBrowserActivity : Activity() {
         return url.startsWith(CALLBACK_PAGE) || url.startsWith("androidmusic://oauth/callback")
     }
 
+    private fun tryHandleLoginSuccess(url: String) {
+        if (finished) return
+        val p = provider.lowercase()
+        if (p == "spotify" || p == "") {
+            if (url.contains("open.spotify.com") && !url.contains("accounts.spotify.com")) {
+                // Extract the access token from the page, then finish.
+                webView.evaluateJavascript(
+                    "(function(){try{fetch('https://open.spotify.com/get_access_token',{credentials:'include'}).then(function(r){return r.json();}).then(function(d){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken(JSON.stringify(d));}).catch(function(e){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');});}catch(e){if(window.AndroidEmbedded&&window.AndroidEmbedded.onSpotifyToken)window.AndroidEmbedded.onSpotifyToken('{}');}})();",
+                    null
+                )
+                return
+            }
+        }
+        if (p == "google" || p == "") {
+            if (url.contains("music.youtube.com")) {
+                finishWithLogin("google", null)
+                return
+            }
+        }
+    }
+
+    private fun finishWithLogin(prov: String, tokenJson: String?) {
+        if (finished) return
+        finished = true
+        val data = Intent()
+        data.putExtra(EXTRA_PROVIDER, prov)
+        try { data.putExtra(EXTRA_RESULT_URL, webView.url ?: "") } catch (e: Exception) { }
+        // Cookies
+        try {
+            val host = if (prov == "spotify") "https://open.spotify.com" else "https://music.youtube.com"
+            val c = CookieManager.getInstance().getCookie(host)
+            if (!c.isNullOrBlank()) data.putExtra(EXTRA_COOKIES, c)
+            if (prov == "google") {
+                val c2 = CookieManager.getInstance().getCookie("https://www.youtube.com")
+                if (!c2.isNullOrBlank()) data.putExtra(EXTRA_COOKIES, (data.getStringExtra(EXTRA_COOKIES) ?: "") + "; " + c2)
+            }
+        } catch (e: Exception) { }
+        // Token
+        if (tokenJson != null) {
+            try {
+                val o = JSONObject(tokenJson)
+                var at = o.optString("accessToken", "")
+                if (at.isBlank()) at = o.optString("access_token", "")
+                if (at.isNotBlank()) data.putExtra(EXTRA_TOKEN, at)
+            } catch (e: Exception) { }
+        }
+        setResult(RESULT_OK, data)
+        finish()
+    }
+
     private fun finishWithResult(url: String) {
+        if (finished) return
+        finished = true
         val data = Intent()
         data.putExtra(EXTRA_RESULT_URL, url)
         setResult(RESULT_OK, data)
@@ -147,18 +224,13 @@ class EmbeddedBrowserActivity : Activity() {
     }
 
     private fun loadSmart(input: String) {
-        val raw = input.trim()
-        if (raw.isEmpty()) return
-        val finalUrl = when {
-            raw.startsWith("http://") || raw.startsWith("https://") -> raw
-            raw.startsWith("localhost") -> "http://$raw"
-            raw.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}.*")) -> "http://$raw"
-            raw.contains(" ") -> SEARCH_ENGINE_URL + URLEncoder.encode(raw, "UTF-8")
-            raw.contains(".") -> "https://$raw"
-            else -> SEARCH_ENGINE_URL + URLEncoder.encode(raw, "UTF-8")
+        var q = input.trim()
+        if (q.isEmpty()) return
+        if (!q.contains("://")) {
+            if (q.contains(".") && !q.contains(" ")) q = "https://$q" else q = SEARCH_ENGINE_URL + URLEncoder.encode(q, "UTF-8")
         }
-        webView.loadUrl(finalUrl)
-        if (!urlBar.hasFocus()) urlBar.setText(finalUrl)
+        webView.loadUrl(q)
+        urlBar.setText(q)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

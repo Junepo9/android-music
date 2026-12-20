@@ -6,8 +6,8 @@
    Google Drive app folder. The sign-in stays saved: a refresh token renews the
    access token without asking the user again.
 */
-import { cleanText } from './api.js?v=13';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=13';
+import { cleanText } from './api.js?v=14';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=14';
 
 const CLIENT_KEY = 'sonora:yt:client:v1';
 const TOKEN_KEY = 'sonora:yt:token:v1';
@@ -66,6 +66,7 @@ function hasScope(token, scope) {
 }
 /** True when the user is signed in and can use YouTube Music and sync. */
 export function isSignedIn() {
+  if (isEmbeddedSignedIn()) return true;
   const s = readSession();
   return !!(s && s.profile && hasScope(s, SYNC_SCOPE));
 }
@@ -83,6 +84,21 @@ export function isConnected() {
 
 export function disconnect() {
   try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+  try { localStorage.removeItem('sonora:yt:cookies:v1'); } catch { /* ignore */ }
+}
+
+const COOKIE_KEY = 'sonora:yt:cookies:v1';
+export function setEmbeddedCookies(cookies) {
+  try {
+    if (cookies) localStorage.setItem(COOKIE_KEY, String(cookies));
+    else localStorage.removeItem(COOKIE_KEY);
+  } catch { /* ignore */ }
+}
+export function getEmbeddedCookies() {
+  try { return localStorage.getItem(COOKIE_KEY) || ''; } catch { return ''; }
+}
+export function isEmbeddedSignedIn() {
+  try { return !!localStorage.getItem(COOKIE_KEY); } catch { return false; }
 }
 
 function storeToken(accessToken, expiresIn, scope, profile, refreshToken) {
