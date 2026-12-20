@@ -600,6 +600,18 @@ class EmbeddedBrowserActivity : Activity() {
         finish()
     }
 
+    private fun sha1Hex(input: String): String {
+        try {
+            val md = java.security.MessageDigest.getInstance("SHA-1")
+            val d = md.digest((input ?: "").toByteArray(Charsets.UTF_8))
+            val sb = StringBuilder()
+            for (x in d) sb.append(String.format("%02x", x))
+            return sb.toString()
+        } catch (e: Exception) {
+            return ""
+        }
+    }
+
     private fun loadSmart(input: String) {
         var q = input.trim()
         if (q.isEmpty()) return
