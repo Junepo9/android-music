@@ -6,8 +6,8 @@
    Google Drive app folder. The sign-in stays saved: a refresh token renews the
    access token without asking the user again.
 */
-import { cleanText } from './api.js?v=16';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=16';
+import { cleanText } from './api.js?v=17';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=17';
 
 const CLIENT_KEY = 'sonora:yt:client:v1';
 const TOKEN_KEY = 'sonora:yt:token:v1';
@@ -151,6 +151,13 @@ export async function fetchLikedVideos(limit = 50) {
   });
   const res = youtubeMusicFetch('/youtubei/v1/browse?prettyPrint=false', body);
   if (!res) return [];
+  let parsed = null;
+  try { parsed = JSON.parse(res); } catch { parsed = null; }
+  if (parsed && (parsed.error || (typeof parsed.status === 'number' && parsed.status >= 400))) {
+    const code = Number(parsed.status) || 0;
+    if (code === 401 || code === 403) { try { setEmbeddedCookies(''); } catch { /* ignore */ } }
+    return [];
+  }
   let data = null;
   try { data = JSON.parse(res); } catch { return []; }
   const out = [];
@@ -532,10 +539,79 @@ export function decodeCredential(credential) {
   } catch { return null; }
 }
 
+function cleanYTText(s) { return cleanText(s) || ''; }
+
+function parseYtmSearch(data, limit) {
+  const out = [];
+  const seen = new Set();
+  try {
+    const tabs = data && data.contents && data.contents.tabbedSearchResultsRenderer && data.contents.tabbedSearchResultsRenderer.tabs;
+    const tab = tabs && tabs[0] && tabs[0].tabRenderer && tabs[0].tabRenderer.content;
+    const sections = (tab && tab.sectionListRenderer && tab.sectionListRenderer.contents) || [];
+    for (const sec of sections) {
+      const shelf = sec && (sec.musicShelfRenderer || (sec.itemSectionRenderer && sec.itemSectionRenderer.contents && sec.itemSectionRenderer.contents[0] && sec.itemSectionRenderer.contents[0].musicShelfRenderer));
+      const items = (shelf && shelf.contents) || [];
+      for (const it of items) {
+        const r = it && it.musicResponsiveListItemRenderer;
+        if (!r) continue;
+        const titleRuns = r.flexColumns && r.flexColumns[0] && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer.text && r.flexColumns[0].musicResponsiveListItemFlexColumnRenderer.text.runs;
+        const title = (titleRuns && titleRuns[0] && titleRuns[0].text) || 'Untitled';
+        const subRuns = r.flexColumns && r.flexColumns[1] && r.flexColumns[1].musicResponsiveListItemFlexColumnRenderer && r.flexColumns[1].musicResponsiveListItemFlexColumnRenderer.text && r.flexColumns[1].musicResponsiveListItemFlexColumnRenderer.text.runs;
+        let artist = 'YouTube Music';
+        let album = '';
+        if (subRuns) {
+          const joined = subRuns.map((x) => (x && x.text) || '').join('');
+          const parts = joined.split('•').map((s) => s.trim()).filter(Boolean);
+          if (parts[0]) artist = parts[0];
+          if (parts[1]) album = parts[1];
+        }
+        const thumbs = r.thumbnail && r.thumbnail.musicThumbnailRenderer && r.thumbnail.musicThumbnailRenderer.thumbnail && r.thumbnail.musicThumbnailRenderer.thumbnail.thumbnails;
+        const art = (thumbs && thumbs.length) ? thumbs[thumbs.length - 1].url : null;
+        let videoId = '';
+        const playNav = r.overlay && r.overlay.musicItemThumbnailOverlayRenderer && r.overlay.musicItemThumbnailOverlayRenderer.content && r.overlay.musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer && r.overlay.musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer.playNavigationEndpoint;
+        const nav = r.navigationEndpoint || playNav;
+        if (nav && nav.watchEndpoint && nav.watchEndpoint.videoId) videoId = nav.watchEndpoint.videoId;
+        if (!videoId && r.playlistItemData && r.playlistItemData.videoId) videoId = r.playlistItemData.videoId;
+        const key = 'youtube:' + (videoId || title);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ key, source: 'youtube', id: videoId, title: cleanYTText(title) || 'Untitled', artist: cleanYTText(artist) || 'YouTube Music', album: cleanYTText(album), artwork: art, duration: 0, live: false });
+        if (out.length >= limit) return out;
+      }
+      if (out.length >= limit) return out;
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+
 export async function searchYouTube(query, limit = 25) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  // Embedded (APK) path: route through native bridge, no web OAuth token needed.
+  if (isEmbeddedSignedIn()) {
+    const body = JSON.stringify({
+      context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20240101.01.00', hl: 'en', gl: 'US', user: { lockedSafetyMode: false } } },
+      query: q,
+    });
+    const res = youtubeMusicFetch('/youtubei/v1/search?prettyPrint=false', body);
+    if (!res) throw new Error('Sign in with Google first.');
+    let data = null;
+    try { data = JSON.parse(res); } catch { throw new Error('Search failed.'); }
+    if (data && (data.error || (typeof data.status === 'number' && data.status >= 400))) {
+      const code = Number(data.status) || 0;
+      if (code === 401 || code === 403) {
+        try { setEmbeddedCookies(''); } catch { /* ignore */ }
+        throw new Error('YouTube session expired. Re-link in Library.');
+      }
+      throw new Error((data.error && (data.error.message || data.error)) || 'Search failed.');
+    }
+    const out = parseYtmSearch(data, limit);
+    if (!out.length) return out;
+    return out;
+  }
   const data = await ytGet('search', {
     part: 'snippet',
-    q: String(query || ''),
+    q,
     type: 'video',
     videoCategoryId: '10', // Music
     maxResults: String(limit),
@@ -554,6 +630,7 @@ export async function searchYouTube(query, limit = 25) {
 
 /** The user's own YouTube playlists. */
 export async function savedPlaylists() {
+  if (isEmbeddedSignedIn() && !getToken()) return [];
   const data = await ytGet('playlists', { part: 'snippet,contentDetails', mine: 'true', maxResults: '25' });
   return (data.items || []).map((p) => {
     const th = (p.snippet && p.snippet.thumbnails) || {};

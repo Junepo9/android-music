@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=16';
-import * as lyrics from './lyrics.js?v=16';
-import { Player } from './player.js?v=16';
-import * as cache from './cache.js?v=16';
+} from './api.js?v=17';
+import * as lyrics from './lyrics.js?v=17';
+import { Player } from './player.js?v=17';
+import * as cache from './cache.js?v=17';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn,
@@ -17,20 +17,20 @@ import {
   setEmbeddedCookies as ytSetEmbeddedCookies,
   validateSession as ytValidateSession,
   fetchLikedVideos as ytFetchLikedVideos,
-} from './youtube.js?v=16';
+} from './youtube.js?v=17';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
   signInWithToken as spSignInWithToken,
-} from './spotify.js?v=16';
-import * as plugins from './plugins.js?v=16';
-import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=16';
-import * as account from './account.js?v=16';
+} from './spotify.js?v=17';
+import * as plugins from './plugins.js?v=17';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=17';
+import * as account from './account.js?v=17';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=16';
+} from './dom.js?v=17';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1174,7 +1174,11 @@ if (typeof window !== 'undefined' && !window.handleEmbeddedLogin) {
     const pending = window.__embeddedLoginPending;
     if (pending) {
       window.__embeddedLoginPending = null;
-      try { pending.resolve(payload || {}); } catch { /* ignore */ }
+      if (payload && payload.cancelled) {
+        try { pending.reject(new Error('Sign-in cancelled.')); } catch { /* ignore */ }
+      } else {
+        try { pending.resolve(payload || {}); } catch { /* ignore */ }
+      }
     }
   };
 }
@@ -1186,6 +1190,7 @@ async function onAccountSignIn(loginHint = '') {
   try {
     if (canOpenEmbedded()) {
       const payload = await openEmbeddedLogin('google', 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F');
+      if (payload && payload.error) throw new Error(String(payload.error));
       const cookies = (payload && payload.cookies) || '';
       // Validate the session before marking linked.
       const ok = await ytValidateSession(cookies);
@@ -1341,8 +1346,10 @@ async function onSyncNow() {
     res = await account.syncNow();
     renderAccount();
     if (res && res.ok) {
-      if (res.localOnly) toast('Local profile synced.');
-      else toast('Account synced.');
+      if (res.localOnly) {
+        if (res.count) toast('Synced ' + res.count + ' liked songs from YouTube Music.');
+        else toast('Local profile synced.');
+      } else toast('Account synced.');
     } else if (res && res.error) toast(res.error);
     else if (res && res.skipped) toast('Sync needs a Google sign-in on the web. Your Google account stays linked for YouTube Music.');
   } catch (err) {
@@ -1529,6 +1536,7 @@ async function onSpotifySignIn() {
   try {
     if (canOpenEmbedded()) {
       const payload = await openEmbeddedLogin('spotify', 'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F');
+      if (payload && payload.error) throw new Error(String(payload.error));
       const accessToken = (payload && (payload.accessToken || payload.token)) || '';
       if (!accessToken) throw new Error('Spotify did not return a token. Try again.');
       await spSignInWithToken(payload);

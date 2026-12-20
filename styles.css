@@ -1239,3 +1239,6 @@ body.low-end-mode .mini, body.low-end-mode .tabbar, body.low-end-mode .toast, bo
 }
 body.low-end-mode .grad { background: none !important; color: inherit; }
 body.low-end-mode .card { transition: none !important; }
+body.low-end-mode .np-bg { filter: none !important; }
+body.low-end-mode [class*="glow"], body.low-end-mode [class*="shine"], body.low-end-mode [class*="pulse"] { animation: none !important; }
+body.low-end-mode .bento-card:hover, body.low-end-mode .card:hover { transform: none !important; }

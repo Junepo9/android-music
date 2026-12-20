@@ -184,7 +184,18 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQ_AUTH_BROWSER) return;
-        if (resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK || data == null) {
+            // Resolve the pending embedded-login promise so the button never stays waiting.
+            main.post(new Runnable() {
+                @Override public void run() {
+                    if (wv == null) return;
+                    try {
+                        wv.evaluateJavascript("window.handleEmbeddedLogin && window.handleEmbeddedLogin({cancelled:true})", null);
+                    } catch (Throwable ignored) { }
+                }
+            });
+            return;
+        }
         final String url = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_RESULT_URL);
         final String provider = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_PROVIDER);
         final String cookies = data.getStringExtra(EmbeddedBrowserActivity.EXTRA_COOKIES);
