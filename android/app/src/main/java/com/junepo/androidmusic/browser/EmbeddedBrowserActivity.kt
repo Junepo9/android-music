@@ -208,6 +208,7 @@ class EmbeddedBrowserActivity : Activity() {
                         con.setRequestProperty("origin", "https://open.spotify.com")
                         con.setRequestProperty("referer", "https://open.spotify.com/")
                         val code = con.responseCode
+                        try { getSharedPreferences("diag", Context.MODE_PRIVATE).edit().putString("lastSpotifyHttp", code.toString()).apply() } catch (e: Exception) { }
                         val stream = if (code in 200..299) con.inputStream else con.errorStream
                         val sb = StringBuilder()
                         stream?.bufferedReader()?.use { r -> var line = r.readLine(); while (line != null) { sb.append(line); line = r.readLine() } }

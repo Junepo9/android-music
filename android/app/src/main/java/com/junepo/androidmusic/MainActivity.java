@@ -804,6 +804,37 @@ public class MainActivity extends Activity {
 
 
     @JavascriptInterface
+    public void postTestNotification() {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("title", "Test media notification");
+            o.put("artist", "Android's music");
+            o.put("album", "Diagnostics");
+            o.put("playing", false);
+            o.put("duration", 0);
+            o.put("position", 0);
+            PlaybackService.update(MainActivity.this, o);
+        } catch (Exception e) {
+            Log.w(TAG, "postTestNotification failed", e);
+        }
+    }
+
+    @JavascriptInterface
+    public boolean areNotificationsEnabled() {
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) return nm.areNotificationsEnabled();
+        } catch (Exception ignored) { }
+        return true;
+    }
+
+    @JavascriptInterface
+    public String getLastSpotifyHttp() {
+        try { return getSharedPreferences("diag", MODE_PRIVATE).getString("lastSpotifyHttp", ""); }
+        catch (Exception e) { return ""; }
+    }
+
+    @JavascriptInterface
     public String getLastError() {
         try { return getSharedPreferences("diag", MODE_PRIVATE).getString("lastNotifError", ""); }
         catch (Exception e) { return ""; }

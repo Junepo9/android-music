@@ -5,8 +5,8 @@
    YouTube). The Spotify Web Playback SDK is not used (it does not work for free
    accounts or inside a WebView).
 */
-import { cleanText } from './api.js?v=20';
-import { callbackUrl, makePkce, randomToken, runAuth, canOpenExternal } from './oauth.js?v=20';
+import { cleanText } from './api.js?v=21';
+import { callbackUrl, makePkce, randomToken, runAuth, canOpenExternal } from './oauth.js?v=21';
 
 // Default Spotify Client ID. Register an app at https://developer.spotify.com/dashboard
 // and paste its Client ID here. No Client ID paste UI is shipped.

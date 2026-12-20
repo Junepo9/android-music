@@ -4,25 +4,25 @@
      an APK-only feature that uses the phone storage.
 */
 
-const VERSION = 'sonora-shell-v27';
+const VERSION = 'sonora-shell-v28';
 const AUDIO_CACHE = 'sonora-audio-v1';
 const KEY_PREFIX = '/__sonora_audio__/';
 const SHELL_ASSETS = [
   './index.html',
   './styles.css',
   './oauth/callback.html',
-  './js/app.js?v=20',
-  './js/api.js?v=20',
-  './js/player.js?v=20',
-  './js/dom.js?v=20',
-  './js/cache.js?v=20',
-  './js/account.js?v=20',
-  './js/youtube.js?v=20',
-  './js/ytplayer.js?v=20',
-  './js/lyrics.js?v=20',
-  './js/oauth.js?v=20',
-  './js/spotify.js?v=20',
-  './js/plugins.js?v=20',
+  './js/app.js?v=21',
+  './js/api.js?v=21',
+  './js/player.js?v=21',
+  './js/dom.js?v=21',
+  './js/cache.js?v=21',
+  './js/account.js?v=21',
+  './js/youtube.js?v=21',
+  './js/ytplayer.js?v=21',
+  './js/lyrics.js?v=21',
+  './js/oauth.js?v=21',
+  './js/spotify.js?v=21',
+  './js/plugins.js?v=21',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

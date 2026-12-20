@@ -333,13 +333,18 @@ public class PlaybackService extends Service {
 
     private void ensureChannel() {
         if (Build.VERSION.SDK_INT < 26) return;
-        NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Music playback", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Music playback", NotificationManager.IMPORTANCE_DEFAULT);
         ch.setDescription("Playback controls for Android's music");
         ch.setShowBadge(false);
         ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         ch.enableVibration(false);
         ch.setSound(null, null);
         nm.createNotificationChannel(ch);
+        try {
+            if (Build.VERSION.SDK_INT >= 24 && nm != null && !nm.areNotificationsEnabled()) {
+                getSharedPreferences("diag", Context.MODE_PRIVATE).edit().putString("lastNotifError", "notifications_disabled").apply();
+            }
+        } catch (Throwable ignored) { }
     }
 
     private void updateSession() {

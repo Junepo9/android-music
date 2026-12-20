@@ -6,8 +6,8 @@
    Google Drive app folder. The sign-in stays saved: a refresh token renews the
    access token without asking the user again.
 */
-import { cleanText } from './api.js?v=20';
-import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=20';
+import { cleanText } from './api.js?v=21';
+import { callbackUrl, makePkce, randomToken, runAuth } from './oauth.js?v=21';
 
 const CLIENT_KEY = 'sonora:yt:client:v1';
 const TOKEN_KEY = 'sonora:yt:token:v1';

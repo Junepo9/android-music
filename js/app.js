@@ -3,10 +3,10 @@ import {
   POPULAR_GENRES, audiusSearch, audiusTrending, radioTop, radioSearch,
   archiveConcerts, archiveSearchRecordings, archiveTracks,
   streamUrl, isCacheable, deezerTopTracks, deezerSearch,
-} from './api.js?v=20';
-import * as lyrics from './lyrics.js?v=20';
-import { Player } from './player.js?v=20';
-import * as cache from './cache.js?v=20';
+} from './api.js?v=21';
+import * as lyrics from './lyrics.js?v=21';
+import { Player } from './player.js?v=21';
+import * as cache from './cache.js?v=21';
 import {
   getClientId as ytGetClientId, setClientId as ytSetClientId, redirectUri as ytRedirectUri,
   getAccount as ytGetAccount, isSignedIn as ytIsSignedIn, isEmbeddedSignedIn as ytIsEmbeddedSignedIn,
@@ -17,20 +17,20 @@ import {
   setEmbeddedCookies as ytSetEmbeddedCookies,
   validateSession as ytValidateSession,
   fetchLikedVideos as ytFetchLikedVideos,
-} from './youtube.js?v=20';
+} from './youtube.js?v=21';
 import {
   getClientId as spGetClientId, setClientId as spSetClientId, redirectUri as spRedirectUri,
   getAccount as spGetAccount, isSignedIn as spIsSignedIn,
   connect as spConnect, disconnect as spDisconnect,
   searchTracks as spSearchTracks, savedPlaylists as spSavedPlaylists, playlistTracks as spPlaylistTracks,
   signInWithToken as spSignInWithToken,
-} from './spotify.js?v=20';
-import * as plugins from './plugins.js?v=20';
-import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=20';
-import * as account from './account.js?v=20';
+} from './spotify.js?v=21';
+import * as plugins from './plugins.js?v=21';
+import { canOpenExternal, canOpenEmbedded } from './oauth.js?v=21';
+import * as account from './account.js?v=21';
 import {
   svgIcon, h, artEl, eqEl, setArt, fmt, setRangeFill, stateBox, skeletonCards, skeletonRows,
-} from './dom.js?v=20';
+} from './dom.js?v=21';
 
 const $ = (id) => document.getElementById(id);
 

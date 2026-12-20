@@ -1270,3 +1270,10 @@ body.low-end-mode .blob, html.low-end-mode .blob { display: none !important; }
 .menu-item { text-align:left; padding:12px 14px; border:0; background:transparent; color:inherit; border-radius:12px; }
 .menu-item:hover { background:rgba(255,255,255,.08); }
 .diag-box { font-family:monospace; font-size:11px; white-space:pre-wrap; background:rgba(0,0,0,.3); padding:10px; border-radius:10px; max-height:240px; overflow:auto; margin-bottom:8px; }
+
+/* v1.0.28: hide mini-player while Now Playing is open */
+body.np-open #mini { display: none !important; }
+
+/* v1.0.28: keep scrollable content clear of mini-player + tab bar */
+.view, .settings-body, .pm-list { padding-bottom: calc(72px + 64px + env(safe-area-inset-bottom, 0px) + 16px); }
+.toast { z-index: 99999 !important; }
